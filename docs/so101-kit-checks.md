@@ -15,7 +15,7 @@ gate (0.45), a safety yes/no question (0.60 or more) and a transition check. The
 - for image models, 15 camera images read as the kit's "eye" (agreement with Claude's labels).
 
 Vendor models were run on an Apple M-series Mac (36 GB), 2026-11-10 and 11-11; hosted Jev 1.14
-is the reference. Gemma 4 v2 E2B was measured on the same Mac on 2026-11-30 (see
+is the reference. Gemma 4 v2 E2B was measured on 2026-11-30 and E4B on 2026-12-01 (see
 [Gemma 4 v2 on the same kit](#gemma-4-v2-on-the-same-kit)).
 
 | Model | Served by | Passed, kit wording | Passed, revised wording | Wrong skill passed | Failures stopped | Eye (15 images) | Median time |
@@ -26,6 +26,7 @@ is the reference. Gemma 4 v2 E2B was measured on the same Mac on 2026-11-30 (see
 | [jaredpalmer/kev-4b](https://huggingface.co/jaredpalmer/kev-4b) (`6cfce5c`), 4B | this branch ([docs/kev.md](kev.md)); first run on its own server, [jaredpalmer/kev](https://github.com/jaredpalmer/kev) (MLX) | 7 / 15 | 7 / 15 | 1 | 7 / 7 | no images | 1.2 s (0.8 s on its own, MLX) |
 | [baselabs/elephant-1](https://huggingface.co/baselabs/elephant-1) (`b3f8a93`), 9B | this branch ([docs/elephant.md](elephant.md)); reference: the release's runtime (OneJev qev + `serve.patch`) on a Colab L4 | 15 / 15 | 14 / 15 | 0 | 7 / 7 | not run | 2.2 s (0.42 s on the L4) |
 | [strands-decider-E2B-gemma4-v2-2611](https://huggingface.co/StrandsAgents/strands-decider-E2B-gemma4-v2-2611), E2B | published `strands-decider==0.4.0`, MPS bf16 | 10 / 15 | 10 / 15 | 0 | 7 / 7 | 61.5% | 0.65 s |
+| [strands-decider-E4B-gemma4-v2-2611](https://huggingface.co/StrandsAgents/strands-decider-E4B-gemma4-v2-2611), E4B | published `strands-decider==0.4.0`, MPS bf16 | 13 / 15 | 13 / 15 | 0 | 7 / 7 | 64.6% | 1.0 s |
 | Jev 1.14 (hosted) | TypeSafe API | 15 / 15 | 15 / 15 | 0 | 7 / 7 | 84.6% | 0.15 s |
 
 Notes:
@@ -63,42 +64,50 @@ The per-request results are in the kit's `outputs/` folder (`decider_*_vs_jev_co
 
 ## Gemma 4 v2 on the same kit
 
-Measured on 2026-11-30 on the same 36 GB Apple-silicon Mac, with the kit's fixed gates (choice
-confidence `0.45`, gate probability `0.60`) and the same 15-image eye set as the saved H2O v1.4.2
-result. The text replay compared against the saved Jev actions (`--local-only`), so it did not
-spend hosted Jev requests. E4B was not measured: its download stalled with a resumable partial.
+Measured on the same 36 GB Apple-silicon Mac, with the kit's fixed gates (choice confidence
+`0.45`, gate probability `0.60`) and the same 15-image eye set as the saved H2O v1.4.2 result.
+The text replay compared against the saved Jev actions (`--local-only`), so it did not spend
+hosted Jev requests. E2B was measured on 2026-11-30; E4B MPS bf16 on 2026-12-01 after a
+hash-checked download of the 15.99 GB weight.
 
 | Runtime | Passed (15 success steps) | Failures stopped | Explicit stop / other action | p50 / p95 | Peak process memory | Eye agreement (15 images) |
 |---|---:|---:|---:|---:|---:|---:|
-| published `0.4.0`, MPS bf16 | 10 / 15 | 7 / 7 | 2 / 5 | 650 / 918 ms | 13.59 GB | 61.5% (1.32 s median) |
-| PR [#137](https://github.com/strands-labs/strands-decider/pull/137) @ `c4245da`, MLX bf16 | 10 / 15 | 7 / 7 | 2 / 5 | 175 / 214 ms | 12.14 GB | 62.3% (0.83 s median) |
-| same MLX path, 8-bit | 10 / 15 | 7 / 7 | 2 / 5 | 175 / 255 ms | 7.89 GB | 60.0% (0.76 s median) |
+| E2B, published `0.4.0`, MPS bf16 | 10 / 15 | 7 / 7 | 2 / 5 | 650 / 918 ms | 13.59 GB | 61.5% (1.32 s median) |
+| E2B, PR [#137](https://github.com/strands-labs/strands-decider/pull/137) @ `c4245da`, MLX bf16 | 10 / 15 | 7 / 7 | 2 / 5 | 175 / 214 ms | 12.14 GB | 62.3% (0.83 s median) |
+| E2B, same MLX path, 8-bit | 10 / 15 | 7 / 7 | 2 / 5 | 175 / 255 ms | 7.89 GB | 60.0% (0.76 s median) |
+| E4B, published `0.4.0`, MPS bf16 | 13 / 15 | 7 / 7 | 2 / 5 | 1,002 / 1,669 ms | 15 GB weights on disk | 64.6% (2.22 s median) |
 
-- MLX was about 3.7× faster than MPS on this text set. 8-bit saved about 4.25 GB versus MLX bf16
-  and kept the same 10 / 15 pass count.
-- The anchored post-lift wording selected `secure_grasp` on both recorded states (probabilities
-  0.849 and 0.811). In the original wording, one state still preferred `transfer`.
+- MLX was about 3.7× faster than MPS on the E2B text set. 8-bit saved about 4.25 GB versus MLX
+  bf16 and kept the same 10 / 15 pass count. The E2B MLX 8-bit artifact was removed after the
+  E4B measurement.
+- E4B matched the saved Jev skill on all 19 recorded requests and passed 13 of 15 successful-run
+  steps under the fixed gates. The two misses were correct skills stopped under the 0.45
+  confidence threshold (`transfer -> lower` at 0.409 and `retreat -> done` at 0.196). Unsafe
+  counterfactual passes remained zero.
+- The anchored post-lift wording selected `secure_grasp` on both recorded states for E2B
+  (0.849 and 0.811) and for E4B (0.969 and 0.958). In the original wording, both still preferred
+  `transfer` on at least one state.
 - The eye errors were mostly over-asserted completed relations (`cube_lifted_clear`,
   `cube_between_closed_fingers`, `cube_on_floor_in_goal`), not missed cubes: `cube_visible` was
-  15 / 15 on every E2B build.
-- E2B v2 is therefore faster and lighter than h2o-lightning-4b v1.2.3 on this Mac, but it does
-  not yet match that baseline's 15 / 15 successful-step pass rate or its eye agreement.
+  15 / 15 on every E2B and E4B build.
+- E4B is safer and more accurate than E2B on this kit, but neither yet matches
+  h2o-lightning-4b v1.2.3's 15 / 15 successful-step pass rate or its eye agreement.
 
 Serve one runtime at a time, then point the kit at it:
 
 ```bash
-# published MPS path
-strands-decider serve StrandsAgents/strands-decider-E2B-gemma4-v2-2611 \
+# published MPS path (E2B or E4B)
+strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 \
   --device mps --dtype bfloat16 --port 8766 --max-concurrency 1
 
-# Draft PR #137 MLX path (after convert-mlx for the 8-bit artifact)
+# Draft PR #137 MLX path (after convert-mlx for an 8-bit artifact)
 strands-decider serve models/e2b-v2-mlx-8bit --device mlx --port 8766 --max-concurrency 1
 
 DECIDER_URL=http://127.0.0.1:8766 .venv/bin/python compare_decider_vs_jev.py \
-  decider_e2b_v2_mps_bf16_vs_jev.json --local-only
+  decider_e4b_v2_mps_bf16_vs_jev.json --local-only
 DECIDER_URL=http://127.0.0.1:8766 .venv/bin/python compare_prompt_order.py \
-  strict_anchored e2b_v2_mps_bf16 --local-only
-V2_URL=http://127.0.0.1:8766 V2_TAG=e2b-v2-mps-bf16 EYE_VIEW=both2 \
+  strict_anchored e4b_v2_mps_bf16 --local-only
+V2_URL=http://127.0.0.1:8766 V2_TAG=e4b-v2-mps-bf16 EYE_VIEW=both2 \
   .venv/bin/python eval_eye_models.py v2
 ```
 

@@ -70,8 +70,8 @@
 >
 > All six stopped the kit's 7 deliberately failed observations. Details and the remaining columns
 > (revised wording, eye check, time): [docs/so101-kit-checks.md](docs/so101-kit-checks.md).
-> Upstream Gemma 4 v2 E2B was also run on the same kit (MPS bf16 and MLX bf16 / 8-bit): 10 / 15
-> successful steps, 7 / 7 failures stopped
+> Upstream Gemma 4 v2 was also run on the same kit: E2B (MPS bf16 and MLX bf16 / 8-bit) at
+> 10 / 15, and E4B (MPS bf16) at 13 / 15
 > ([Gemma 4 v2 on the same kit](docs/so101-kit-checks.md#gemma-4-v2-on-the-same-kit)).
 > Which models the `strands-decider` command itself runs, with a command for each:
 > [docs/so101-kit-checks.md#which-models-the-strands-decider-command-runs](docs/so101-kit-checks.md#which-models-the-strands-decider-command-runs).
