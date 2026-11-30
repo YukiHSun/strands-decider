@@ -35,6 +35,7 @@ from .modeling import (
     checkpoint_dir,
     masked_log_softmax,
     pool_last_token,
+    refuse_token_readout,
 )
 from .prompting import (
     RenderedQuestion,
@@ -620,6 +621,7 @@ def _load_engine(
     if device == "mlx":
         return load_mlx(checkpoint, EngineConfig(device="mlx", use_prefix_cache=use_prefix_cache))
     model = StrandsDeciderModel.load(checkpoint, attn_implementation=attn_implementation)
+    refuse_token_readout(model.config)
     return SystemOneEngine(model, EngineConfig(device=device, use_prefix_cache=use_prefix_cache))
 
 

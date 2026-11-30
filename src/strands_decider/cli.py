@@ -8,9 +8,11 @@ Run them as `python -m training.train`, `python -m training.evaluate`,
 from __future__ import annotations
 
 import atexit
+import base64
 import logging
 import os
 import sys
+from pathlib import Path
 
 import torch
 import typer
@@ -92,6 +94,9 @@ def _check_attention(value: str | None) -> str | None:
     return value
 
 
+# ---------------------------------------------------------------- serve / ask
+
+
 @app.command("serve")
 def serve_cmd(
     checkpoint: str = typer.Argument(...),
@@ -103,7 +108,12 @@ def serve_cmd(
         help="cuda, mps or cpu (torch), or mlx (Apple silicon, needs the mlx extra). "
         "Auto-detected when omitted: cuda > mps > cpu; mlx only when asked for.",
     ),
-    no_prefix_cache: bool = typer.Option(False, "--no-prefix-cache"),
+    no_prefix_cache: bool = typer.Option(
+        False,
+        "--no-prefix-cache",
+        help="Encode each question with its own copy of the state on v1 model checkpoints, and in "
+        "one full pass on other model checkpoints (the reference, on CUDA in bfloat16).",
+    ),
     model_name: str | None = typer.Option(
         None,
         "--model-name",
@@ -112,7 +122,9 @@ def serve_cmd(
     vision: bool = typer.Option(
         False,
         "--vision",
-        help="Keep Qwen3.5's vision tower so requests may carry `images` (docs/vision.md).",
+        help="v1 model checkpoints: keep Qwen3.5's vision tower so requests may carry `images` "
+        "(docs/vision.md). Other model checkpoints take images when their decision_config.json "
+        "lists them.",
     ),
     max_batch: int = typer.Option(
         32,
@@ -134,13 +146,36 @@ def serve_cmd(
         None,
         "--max-concurrency",
         min=1,
-        help="Run at most N requests on the model at once; the rest wait without a thread or GPU "
-        "memory. Default: no cap beyond the 40-thread worker pool.",
+        help="Run at most N requests on the model at once; the rest wait. v1 model checkpoints: no "
+        "cap beyond the 40-thread worker pool by default, and a waiting request holds no thread or "
+        "GPU memory. Other model checkpoints: 1 by default, and a request waits up to "
+        "--queue-timeout.",
     ),
-    warmup: bool = typer.Option(
-        True,
-        "--warmup/--no-warmup",
-        help="Answer every request shape once before serving, so no request waits for a compile.",
+    dtype: str | None = typer.Option(
+        None,
+        "--dtype",
+        help="float32 or bfloat16. Default: float32 on cpu, bfloat16 on cuda and mps. Not "
+        "supported for v1 model checkpoints.",
+    ),
+    queue_timeout: float = typer.Option(
+        60.0,
+        "--queue-timeout",
+        help="Seconds a request waits for the model before a 503. Not supported for v1 model "
+        "checkpoints.",
+    ),
+    revision: str | None = typer.Option(
+        None,
+        "--revision",
+        help="Hub revision (branch, tag or commit) to download. Used for decision checkpoints "
+        "and for the vendor models this branch serves; not used to switch a local v1 folder.",
+    ),
+    max_length: int | None = typer.Option(
+        None,
+        "--max-length",
+        min=1,
+        help="Refuse prompts longer than this many tokens (default: decision_config.json's "
+        "max_length_validated). Raising it past the validated length is the operator's decision. "
+        "Not supported for v1 model checkpoints.",
     ),
     attention: str | None = typer.Option(
         None,
@@ -148,39 +183,51 @@ def serve_cmd(
         help=_ATTENTION_HELP,
         callback=_check_attention,
     ),
-    revision: str | None = typer.Option(None, "--revision", help=_REVISION_HELP),
     engine: str = typer.Option("local", "--engine", help=_ENGINE_HELP, callback=_check_engine),
     llama_server_url: str | None = typer.Option(None, "--llama-server-url", help=_LLAMA_URL_HELP),
     llama_server_timeout: float = typer.Option(
         60.0, "--llama-server-timeout", help=_LLAMA_TIMEOUT_HELP
     ),
     noul_floor: float | None = typer.Option(None, "--noul-floor", help=_NOUL_FLOOR_HELP),
+    warmup: bool = typer.Option(
+        True,
+        "--warmup/--no-warmup",
+        help="Answer every request shape once before serving, so no request waits for a compile.",
+    ),
 ) -> None:
     """Serve POST /v1/systemone. JevBench's typesafe adapter runs against it unchanged."""
-    from .server import serve
+    import uvicorn
+
+    from .server import create_app
 
     selected_device = resolve_device(device)
+    try:  # before anything is announced: the arguments' checks, and a model checkpoint's load
+        app_ = create_app(
+            checkpoint,
+            device=selected_device,
+            use_prefix_cache=not no_prefix_cache,
+            model_name=model_name,
+            max_batch=max_batch,
+            vision=vision,
+            max_batch_tokens=max_batch_tokens,
+            device_map=device_map,
+            warmup=warmup,
+            dtype=dtype,
+            max_concurrency=max_concurrency,
+            queue_timeout=queue_timeout,
+            revision=revision,
+            max_length=max_length,
+            attention=attention,
+            engine=engine,
+            llama_server_url=llama_server_url,
+            llama_server_timeout=llama_server_timeout,
+            noul_floor=noul_floor,
+        )
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from e
     console.print(f"[green]serving[/] {checkpoint} on http://{host}:{port} ({selected_device})")
-    serve(
-        checkpoint,
-        host=host,
-        port=port,
-        device=selected_device,
-        use_prefix_cache=not no_prefix_cache,
-        model_name=model_name,
-        max_batch=max_batch,
-        vision=vision,
-        max_batch_tokens=max_batch_tokens,
-        device_map=device_map,
-        max_concurrency=max_concurrency,
-        warmup=warmup,
-        attention=attention,
-        revision=revision,
-        engine=engine,
-        llama_server_url=llama_server_url,
-        llama_server_timeout=llama_server_timeout,
-        noul_floor=noul_floor,
-    )
+    # Single worker: the model owns the GPU, and forking more would just duplicate it.
+    uvicorn.run(app_, host=host, port=port, workers=1)
 
 
 @app.command("ask")
@@ -188,7 +235,10 @@ def ask_cmd(
     checkpoint: str = typer.Argument(...),
     state: str = typer.Option(..., "--state", "-s", help="The content to evaluate."),
     image: list[str] | None = typer.Option(
-        None, "--image", help="Image file, part of the state; repeat. Loads the vision tower."
+        None,
+        "--image",
+        help="Image file, part of the state; repeat. Loads the vision tower (v1); a decision "
+        "checkpoint takes images when its decision_config.json lists them.",
     ),
     noul: list[str] | None = typer.Option(None, "--noul", help="Yes/no question; repeat."),
     choice: list[str] | None = typer.Option(
@@ -204,13 +254,19 @@ def ask_cmd(
         "Auto-detected when omitted: cuda > mps > cpu; mlx only when asked for.",
     ),
     as_json: bool = typer.Option(False, "--json", help="Print the raw API response."),
+    revision: str | None = typer.Option(None, "--revision", help=_REVISION_HELP),
+    dtype: str | None = typer.Option(
+        None,
+        "--dtype",
+        help="float32 or bfloat16. Default: float32 on cpu, bfloat16 on cuda and mps. Only "
+        "for strands-decider decision checkpoints.",
+    ),
     attention: str | None = typer.Option(
         None,
         "--attention",
         help=_ATTENTION_HELP,
         callback=_check_attention,
     ),
-    revision: str | None = typer.Option(None, "--revision", help=_REVISION_HELP),
     engine: str = typer.Option("local", "--engine", help=_ENGINE_HELP, callback=_check_engine),
     llama_server_url: str | None = typer.Option(None, "--llama-server-url", help=_LLAMA_URL_HELP),
     llama_server_timeout: float = typer.Option(
@@ -219,8 +275,7 @@ def ask_cmd(
     noul_floor: float | None = typer.Option(None, "--noul-floor", help=_NOUL_FLOOR_HELP),
 ) -> None:
     """Ask one state a set of typed questions from the command line."""
-    from .infer import load_engine
-    from .schema import SystemOneRequest
+    from .infer import EngineConfig, load_engine
 
     questions: dict[str, Question] = {}
     for i, q in enumerate(noul or []):
@@ -243,38 +298,66 @@ def ask_cmd(
         raise typer.BadParameter("ask at least one --noul / --choice / --score question")
 
     selected_device = resolve_device(device)
+    images = [base64.b64encode(Path(p).read_bytes()).decode("ascii") for p in image or []]
+    from .decision import is_model_checkpoint, load_decision_engine
     from .h2o_llama import LlamaServerError
+    from .schema import SystemOneRequest
 
-    request = SystemOneRequest(state=state, questions=questions)
-    if image:
-        import base64
+    if is_model_checkpoint(checkpoint, revision=revision):
+        # Images go in the request; the checkpoint's decision_config.json says if it takes them.
+        from .core import Request
 
+        for flag, value in (
+            ("--attention", attention),
+            ("--engine", None if engine == "local" else engine),
+            ("--llama-server-url", llama_server_url),
+            ("--noul-floor", noul_floor),
+        ):
+            if value is not None:
+                raise typer.BadParameter(
+                    f"{flag} is not supported for strands-decider decision checkpoints",
+                    param_hint=flag,
+                )
+        request = {
+            "state": state,
+            "questions": {n: q.model_dump() for n, q in questions.items()},
+            "images": images,
+        }
+        try:
+            decision = load_decision_engine(
+                checkpoint, device=selected_device, dtype=dtype, revision=revision
+            )
+            response = decision.evaluate(Request.model_validate(request))
+        except ValueError as e:  # a device or dtype, an image or a prompt it refuses
+            raise typer.BadParameter(str(e)) from e
+    else:
+        if dtype is not None:
+            raise typer.BadParameter(
+                "--dtype is not supported for v1 model checkpoints",
+                param_hint="--dtype",
+            )
         from .h2o import MLX_IMAGES_UNSUPPORTED
 
-        if selected_device == "mlx" and engine == "local":
+        if images and selected_device == "mlx" and engine == "local":
             # Before anything loads, so it is this error with or without the mlx extra.
             raise typer.BadParameter(MLX_IMAGES_UNSUPPORTED, param_hint="--image")
-        encoded = []
-        for path in image:
-            with open(path, "rb") as fh:
-                encoded.append(base64.b64encode(fh.read()).decode("ascii"))
-        request = SystemOneRequest(state=state, questions=questions, images=encoded)
-    loaded = load_engine(
-        checkpoint,
-        device=selected_device,
-        attention=attention,
-        revision=revision,
-        vision=bool(image),
-        engine=engine,
-        llama_server_url=llama_server_url,
-        llama_server_timeout=llama_server_timeout,
-        noul_floor=noul_floor,
-    )
-    try:
-        response = loaded.evaluate(request)
-    except LlamaServerError as e:
-        console.print(f"[red]error:[/] {e}")
-        raise typer.Exit(1) from e
+        request = SystemOneRequest(state=state, questions=questions, images=images)
+        loaded = load_engine(
+            checkpoint,
+            device=selected_device,
+            attention=attention,
+            revision=revision,
+            vision=bool(images),
+            engine=engine,
+            llama_server_url=llama_server_url,
+            llama_server_timeout=llama_server_timeout,
+            noul_floor=noul_floor,
+        )
+        try:
+            response = loaded.evaluate(request)
+        except LlamaServerError as e:
+            console.print(f"[red]error:[/] {e}")
+            raise typer.Exit(1) from e
 
     if as_json:
         console.print_json(response.model_dump_json())

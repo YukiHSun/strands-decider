@@ -14,7 +14,7 @@ image sits at `token index + rope_delta` (negative). Left to itself, a suffix-on
 forward after a cached prefix builds positions from the full prefix+suffix mask, and
 reads a `rope_deltas` left on the module by the previous request.
 
-Needs transformers >= 5.18 and Pillow (`pip install "strands-decider[vision]"`).
+Needs transformers >= 5.18.
 """
 
 from __future__ import annotations
@@ -47,6 +47,7 @@ from .modeling import (
     load_head_state,
     masked_log_softmax,
     pool_last_token,
+    refuse_token_readout,
 )
 from .prompting import RenderedQuestion, render_question, to_answer
 from .schema import Answer, Content, Question, SystemOneRequest, SystemOneResponse, Usage
@@ -240,6 +241,7 @@ class VisionDeciderModel(StrandsDeciderModel):
 
         path = checkpoint_dir(path)
         config = StrandsDeciderConfig.from_json(config_path(path))
+        refuse_token_readout(config)
         config.base_revision = base_revision(path, config)
         lora_file = os.path.join(path, "lora", "adapter_model.safetensors")
         if config.use_lora and not os.path.exists(lora_file):

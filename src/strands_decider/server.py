@@ -7,29 +7,37 @@ Compatibility with the Jev API itself is not verified.
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import io
+import logging
 import os
 import threading
 import time
+import warnings
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import anyio
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 
 from . import __version__
-from .clef import ClefEngine, load_clef_engine
+from .clef import ClefEngine, is_clef, load_clef_engine
 from .clef import resolve as resolve_clef
-from .elephant import ElephantEngine, load_elephant_engine
+from .core import Request as DecisionRequest
+from .decision import DecisionEngine, is_model_checkpoint, load_decision_engine
+from .elephant import ElephantEngine, is_elephant, load_elephant_engine
 from .elephant import resolve as resolve_elephant
-from .h2o import H2OEngine, H2OEngineConfig, load_h2o_engine, resolve
+from .h2o import H2OEngine, H2OEngineConfig, is_h2o, load_h2o_engine, resolve
 from .infer import EngineConfig, SystemOneEngine, load_mlx
-from .kev import KevEngine, load_kev_engine
+from .kev import KevEngine, is_kev, load_kev_engine
 from .kev import resolve as resolve_kev
-from .mapika import MapikaEngine, load_mapika_engine
+from .mapika import MapikaEngine, is_mapika, load_mapika_engine
 from .mapika import resolve as resolve_mapika
-from .modeling import StrandsDeciderModel, checkpoint_dir
+from .modeling import StrandsDeciderModel, refuse_token_readout
+from .refusals import EngineBusy, RequestRefused
 from .schema import (
     ChoiceQuestion,
     NoulQuestion,
@@ -38,6 +46,8 @@ from .schema import (
     SystemOneRequest,
     SystemOneResponse,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _needs_serialisation(device: str) -> bool:
@@ -137,20 +147,24 @@ def create_app(
     ]
     | None = None,
     max_concurrency: int | None = None,
-    attention: str | None = None,
+    dtype: str | None = None,
+    queue_timeout: float = 60.0,
     revision: str | None = None,
+    max_length: int | None = None,
+    attention: str | None = None,
     engine: str = "local",
     llama_server_url: str | None = None,
     llama_server_timeout: float = 60.0,
     noul_floor: float | None = None,
 ) -> FastAPI:
-    """The app for `checkpoint`. An h2o-lightning checkpoint (see h2o.py) is read with
-    `attention` ("two-way" or "one-way"; None: the build's default, two-way for the HF build,
-    one-way for the light builds); `attention` is not used for a strands-decider checkpoint.
-    `revision` is the Hub revision to download (None: the default branch). `vision` keeps the
-    vision tower, on torch devices only. `engine="llama-server"` answers through a llama-server
-    running h2o-lightning's GGUF build at `llama_server_url` (see `infer.load_engine`); its
-    failures are HTTP 502."""
+    """The app for `checkpoint`.
+
+    A strands-decider decision checkpoint (decision_config.json) takes the v2 path with
+    `dtype`, `queue_timeout`, `revision` and `max_length`. An h2o-lightning checkpoint is
+    read with `attention` and optional `noul_floor` / `engine="llama-server"`; Clef, Mapika,
+    Kev and elephant-1 use this branch's engines. Other v1 strands-decider checkpoints keep
+    the previous path.
+    """
     from .h2o import ATTENTION_MODES, ENGINES, MLX_IMAGES_UNSUPPORTED, check_noul_floor
     from .h2o_llama import LlamaServerError
     from .infer import MLX_EXTRA_MESSAGE, load_engine, mlx_available
@@ -161,6 +175,71 @@ def create_app(
     floor = check_noul_floor(noul_floor)
     if engine not in ENGINES:
         raise ValueError(f"engine must be one of {list(ENGINES)}, got {engine!r}")
+    if max_concurrency is not None and max_concurrency < 1:
+        raise ValueError("--max-concurrency must be at least 1")
+
+    # Identify the response's `model` by the checkpoint served, so multiple servers
+    # on the same host cannot be confused. HF repo ids ("org/name") collapse to `name`.
+    resolved_name = model_name or os.path.basename(checkpoint.rstrip("/")) or checkpoint
+
+    # A model checkpoint gets its own app; anything else takes v1 / vendor paths below.
+    # Tests that inject a v1 engine (`build_engine`) skip the check.
+    if build_engine is None and is_model_checkpoint(checkpoint, revision=revision):
+        if device_map:
+            raise ValueError(
+                "--device-map is only supported for v1 model checkpoints; this one runs on one device"
+            )
+        if vision:
+            warnings.warn(
+                "--vision is only supported for v1 model checkpoints; this one takes images when its "
+                "decision_config.json inputs list them",
+                stacklevel=2,
+            )
+        for flag, value in (
+            ("--attention", attention),
+            ("--engine", None if engine == "local" else engine),
+            ("--llama-server-url", llama_server_url),
+            ("--noul-floor", noul_floor),
+        ):
+            if value is not None:
+                raise ValueError(f"{flag} is not supported for strands-decider decision checkpoints")
+        decision = load_decision_engine(
+            checkpoint,
+            device=device,
+            dtype=dtype,
+            reuse_state=use_prefix_cache,
+            max_batch=max_batch,
+            max_batch_tokens=max_batch_tokens,
+            max_length=max_length,
+            model_name=resolved_name,
+            max_concurrency=max_concurrency or 1,
+            queue_timeout=queue_timeout,
+            revision=revision,
+        )
+        if warmup:  # before uvicorn binds the listener
+            _warm_up_decision(decision)
+        return _decision_app(decision, checkpoint)
+
+    for flag, value in (("--dtype", dtype), ("--max-length", max_length)):
+        if value is not None:
+            raise ValueError(f"{flag} is not supported for v1 model checkpoints")
+    # Vendor checkpoints still take --revision for Hub downloads. Plain v1 strands-decider
+    # checkpoints follow upstream and refuse it. Detection uses is_* (config probe only),
+    # not resolve(), so create_app does not download weights up front.
+    if revision is not None:
+        vendor = (
+            engine != "local"
+            or attention is not None
+            or noul_floor is not None
+            or llama_server_url is not None
+            or is_h2o(checkpoint, revision)
+            or is_clef(checkpoint, revision)
+            or is_mapika(checkpoint, revision)
+            or is_kev(checkpoint, revision)
+            or is_elephant(checkpoint, revision)
+        )
+        if not vendor:
+            raise ValueError("--revision is not supported for v1 model checkpoints")
     if device_map and (vision or not device.startswith("cuda")):
         raise ValueError("--device-map splits the text torso across CUDA GPUs: use it with cuda")
     if vision and device == "mlx" and engine == "local":
@@ -168,12 +247,6 @@ def create_app(
         raise ValueError(
             f"--vision runs on torch devices (cuda, mps, cpu), not mlx: {MLX_IMAGES_UNSUPPORTED}"
         )
-    if max_concurrency is not None and max_concurrency < 1:
-        raise ValueError("--max-concurrency must be at least 1")
-
-    # Identify the response's `model` by the checkpoint served, so multiple servers
-    # on the same host cannot be confused. HF repo ids ("org/name") collapse to `name`.
-    resolved_name = model_name or os.path.basename(checkpoint.rstrip("/")) or checkpoint
 
     config = EngineConfig(
         device=device,
@@ -262,16 +335,16 @@ def create_app(
                 model_name=resolved_name,
                 attn_implementation=attn_implementation,
             )
-        source = checkpoint if revision is None else checkpoint_dir(checkpoint, revision)
         if vision:
             from .vision import load_vision_engine
 
-            return load_vision_engine(source, config, attn_implementation=attn_implementation)
+            return load_vision_engine(checkpoint, config, attn_implementation=attn_implementation)
         if device == "mlx":
-            return load_mlx(source, config)
+            return load_mlx(checkpoint, config)
         model = StrandsDeciderModel.load(
-            source, device_map=device_map, attn_implementation=attn_implementation
+            checkpoint, device_map=device_map, attn_implementation=attn_implementation
         )
+        refuse_token_readout(model.config)
         return SystemOneEngine(model, config)
 
     # Tests inject a stub via `build_engine=...` to skip model loading. Construction
@@ -280,11 +353,11 @@ def create_app(
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        engine = build()
-        if isinstance(engine, H2OEngine) and floor is not None:
+        loaded = build()
+        if isinstance(loaded, H2OEngine) and floor is not None:
             # --noul-floor: the yes/no floor of an h2o-lightning engine, whatever its backend.
-            engine.cfg.noul_floor = floor
-        app.state.engine = engine
+            loaded.cfg.noul_floor = floor
+        app.state.engine = loaded
         # None: requests share anyio's default worker pool (40 threads), as sync handlers do.
         app.state.limiter = anyio.CapacityLimiter(max_concurrency) if max_concurrency else None
         try:
@@ -298,14 +371,14 @@ def create_app(
                     # A Clef engine answers a request in one forward of one record, whatever
                     # its number of questions: the three kinds suffice there too.
                     one = isinstance(
-                        engine, H2OEngine | ClefEngine | MapikaEngine | KevEngine | ElephantEngine
+                        loaded, H2OEngine | ClefEngine | MapikaEngine | KevEngine | ElephantEngine
                     )
-                    warm_up(engine, 1 if one else max_batch, vision=vision)
+                    warm_up(loaded, 1 if one else max_batch, vision=vision)
             yield
         finally:
             # The MLX engine owns a worker thread (see mlx_engine.MLXEngine); other engines
             # have nothing to close.
-            close = getattr(engine, "close", None)
+            close = getattr(loaded, "close", None)
             if callable(close):
                 close()
 
@@ -324,8 +397,7 @@ def create_app(
     # Any, not SystemOneEngine | H2OEngine: FastAPI evaluates these annotations when the app is
     # built, and tests replace SystemOneEngine with a stub function.
     async def get_engine(request: Request) -> Any:
-        engine = request.app.state.engine
-        return engine
+        return request.app.state.engine
 
     # SageMaker and AgentCore Runtime call /ping and /invocations; each is the same
     # handler as the path above it. /ping is async: a sync handler would wait for a free
@@ -388,46 +460,73 @@ def create_app(
     return app
 
 
-def serve(
-    checkpoint: str,
-    *,
-    host: str = "127.0.0.1",
-    port: int = 8000,
-    device: str = "cuda",
-    use_prefix_cache: bool = True,
-    model_name: str | None = None,
-    max_batch: int = 32,
-    vision: bool = False,
-    max_batch_tokens: int | None = None,
-    device_map: str | None = None,
-    warmup: bool = True,
-    max_concurrency: int | None = None,
-    attention: str | None = None,
-    revision: str | None = None,
-    engine: str = "local",
-    llama_server_url: str | None = None,
-    llama_server_timeout: float = 60.0,
-    noul_floor: float | None = None,
-) -> None:
-    import uvicorn
+def _warm_up_decision(engine: DecisionEngine) -> None:
+    """A request with a question of each kind, and one with an image if images are served, so
+    that the first requests don't pay for lazy initialisation. A warm-up prompt longer than the
+    served length is skipped."""
+    state = "A warm-up request, answered before the server accepts requests."
+    questions = {
+        "noul": {"type": "noul", "instructions": "Is this a warm-up?"},
+        "choice": {
+            "type": "choice",
+            "instructions": "Pick one.",
+            "criteria": {"a": None, "b": None},
+        },
+        "score": {"type": "score", "instructions": "How warm is it?", "criteria": ["cold", "warm"]},
+    }
+    requests = [{"state": state, "questions": questions}]
+    if engine.image_problem is None:
+        from PIL import Image
 
-    app = create_app(
-        checkpoint,
-        device=device,
-        use_prefix_cache=use_prefix_cache,
-        model_name=model_name,
-        max_batch=max_batch,
-        vision=vision,
-        max_batch_tokens=max_batch_tokens,
-        device_map=device_map,
-        warmup=warmup,
-        max_concurrency=max_concurrency,
-        attention=attention,
-        revision=revision,
-        engine=engine,
-        llama_server_url=llama_server_url,
-        llama_server_timeout=llama_server_timeout,
-        noul_floor=noul_floor,
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 64), (128, 128, 128)).save(buf, "PNG")
+        image = base64.b64encode(buf.getvalue()).decode("ascii")
+        requests.append(
+            {"state": state, "questions": {"noul": questions["noul"]}, "images": [image]}
+        )
+    started = time.perf_counter()
+    for body in requests:
+        try:
+            engine.evaluate(DecisionRequest.model_validate(body))
+        except RequestRefused as e:
+            logger.warning("a warm-up request was skipped: %s", e)
+    logger.debug("warmed up in %.1f s", time.perf_counter() - started)
+
+
+def _decision_app(engine: DecisionEngine, checkpoint: str) -> FastAPI:
+    """A model checkpoint on v1's paths, with v1's responses. The engine bounds its own
+    concurrency, after its refusals and with a timeout (503), and its backend takes turns on MPS,
+    so the app adds no limiter and no lock."""
+    app = FastAPI(
+        title="strands-decider System One",
+        version=__version__,
+        description="Typed, calibrated answers. Choice, Score and Noul over one state.",
     )
-    # Single worker: the model owns the GPU, and forking more would just duplicate it.
-    uvicorn.run(app, host=host, port=port, workers=1)
+    app.state.engine = engine
+
+    @app.get("/health")
+    @app.get("/ping")
+    async def health() -> dict:
+        return {"status": "ok", "checkpoint": checkpoint, **engine.describe()}
+
+    @app.post("/v1/systemone", response_model=SystemOneResponse)
+    @app.post("/invocations", response_model=SystemOneResponse)
+    async def systemone(http: Request) -> JSONResponse:
+        try:
+            # The core's request model, not v1's: v1's would drop `audio`, which the core
+            # refuses, and require a `state`.
+            request = DecisionRequest.model_validate_json(await http.body())
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        started = time.perf_counter()
+        try:
+            response = await anyio.to_thread.run_sync(engine.evaluate, request)
+        except RequestRefused as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except EngineBusy as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        payload = response.model_dump()
+        payload["latency_ms"] = round((time.perf_counter() - started) * 1000, 2)
+        return JSONResponse(content=payload)
+
+    return app

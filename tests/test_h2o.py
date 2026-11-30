@@ -667,8 +667,11 @@ def _started(app):
 from typer.testing import CliRunner  # noqa: E402
 
 from strands_decider import cli, server  # noqa: E402
-from strands_decider.schema import (  # noqa: E402
+from strands_decider.schema import (
+    # noqa: E402
     SystemOneResponse,
+)
+from strands_decider.confidence import (
     derive_confidence,
     derive_score_confidence,
 )
