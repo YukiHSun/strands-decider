@@ -59,8 +59,11 @@ if TYPE_CHECKING:
     from .clef import ClefEngine
     from .elephant import ElephantEngine
     from .h2o import H2OEngine
+    from .intern import InternEngine
     from .kev import KevEngine
     from .mapika import MapikaEngine
+    from .pplx import PplxEngine
+    from .wald import WaldEngine
 
 
 @dataclass
@@ -791,6 +794,20 @@ class SystemOneEngine:
         return cast("list[SystemOneResponse | BaseException]", results)
 
 
+if TYPE_CHECKING:
+    ServedEngine = (
+        SystemOneEngine
+        | H2OEngine
+        | ClefEngine
+        | MapikaEngine
+        | KevEngine
+        | ElephantEngine
+        | WaldEngine
+        | InternEngine
+        | PplxEngine
+    )
+
+
 def load_engine(
     checkpoint: str,
     *,
@@ -804,11 +821,12 @@ def load_engine(
     llama_server_url: str | None = None,
     llama_server_timeout: float = 60.0,
     noul_floor: float | None = None,
-) -> SystemOneEngine | H2OEngine | ClefEngine | MapikaEngine | KevEngine | ElephantEngine:
-    """`_load_engine` (below), then `noul_floor` on an h2o-lightning engine: the yes/no floor its
-    answers are committed to (None: the checkpoint's; 0: off). Not used for a strands-decider
-    checkpoint, whose yes/no answers have no floor."""
+) -> ServedEngine:
+    """`_load_engine` (below), then `noul_floor` on an h2o-lightning engine or a Wald engine: the
+    yes/no floor its answers are committed to (None: the checkpoint's; 0: off). Not used for a
+    strands-decider checkpoint, whose yes/no answers have no floor."""
     from .h2o import H2OEngine, check_noul_floor
+    from .wald import WaldEngine
 
     floor = check_noul_floor(noul_floor)
     loaded = _load_engine(
@@ -825,6 +843,8 @@ def load_engine(
     )
     if isinstance(loaded, H2OEngine) and floor is not None:
         loaded.cfg.noul_floor = floor
+    if isinstance(loaded, WaldEngine) and floor is not None:
+        loaded.cfg.noul_floor = None if floor == 0 else floor
     return loaded
 
 
@@ -841,7 +861,7 @@ def _load_engine(
     engine: str = "local",
     llama_server_url: str | None = None,
     llama_server_timeout: float = 60.0,
-) -> SystemOneEngine | H2OEngine | ClefEngine | MapikaEngine | KevEngine | ElephantEngine:
+) -> ServedEngine:
     """An engine on a torch device ("cuda", "mps", "cpu"), or on MLX with `device="mlx"`.
 
     An h2o-lightning checkpoint (`serve_config.json` and no decider config, see h2o.py) gives an
@@ -950,6 +970,49 @@ def _load_engine(
             )
         return load_elephant_engine(
             elephant_path,
+            device=device,
+            model_name=os.path.basename(checkpoint.rstrip("/")) or checkpoint,
+            attn_implementation=attn_implementation,
+        )
+    from .wald import load_wald_engine
+    from .wald import resolve as resolve_wald
+
+    wald_path = resolve_wald(checkpoint, revision)
+    if wald_path is not None:
+        if device == "mlx" or vision:
+            raise ValueError("a Wald checkpoint runs on torch devices (cuda, mps, cpu), text only")
+        return load_wald_engine(
+            wald_path,
+            device=device,
+            model_name=os.path.basename(checkpoint.rstrip("/")) or checkpoint,
+            attn_implementation=attn_implementation,
+        )
+    from .intern import load_intern_engine
+    from .intern import resolve as resolve_intern
+
+    intern_path = resolve_intern(checkpoint, revision)
+    if intern_path is not None:
+        if device == "mlx" or vision:
+            raise ValueError(
+                "an Intern-Decision checkpoint runs on torch devices (cuda, mps, cpu), text only"
+            )
+        return load_intern_engine(
+            intern_path,
+            device=device,
+            model_name=os.path.basename(checkpoint.rstrip("/")) or checkpoint,
+            attn_implementation=attn_implementation,
+        )
+    from .pplx import load_pplx_engine
+    from .pplx import resolve as resolve_pplx
+
+    pplx_path = resolve_pplx(checkpoint, revision)
+    if pplx_path is not None:
+        if device == "mlx" or vision:
+            raise ValueError(
+                "a pplx-decider-flash checkpoint runs on torch devices (cuda, mps, cpu), text only"
+            )
+        return load_pplx_engine(
+            pplx_path,
             device=device,
             model_name=os.path.basename(checkpoint.rstrip("/")) or checkpoint,
             attn_implementation=attn_implementation,

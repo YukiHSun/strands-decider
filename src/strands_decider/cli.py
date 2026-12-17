@@ -72,9 +72,9 @@ _LLAMA_URL_HELP = (
 )
 _LLAMA_TIMEOUT_HELP = "Seconds to wait for the llama-server's answer."
 _NOUL_FLOOR_HELP = (
-    "h2o-lightning checkpoints only: the yes/no floor (serve_config.json's noul_floor moves an "
-    "unsure yes/no answer to it). 0 turns it off, as h2o's SHIM_NOUL_FLOOR=0 does; use 0 when a "
-    "yes/no probability is compared with your own threshold. Default: the checkpoint's."
+    "h2o-lightning and Wald checkpoints: the yes/no floor (an unsure yes/no answer moves to it). "
+    "0 turns it off, as h2o's SHIM_NOUL_FLOOR=0 does; use 0 when a yes/no probability is compared "
+    "with your own threshold. Default: the checkpoint's."
 )
 
 
@@ -451,8 +451,11 @@ def ask_cmd(
             from .clef import is_clef
             from .elephant import is_elephant
             from .h2o import is_h2o
+            from .intern import is_intern
             from .kev import is_kev
             from .mapika import is_mapika
+            from .pplx import is_pplx
+            from .wald import is_wald
 
             vendor = (
                 engine != "local"
@@ -464,6 +467,9 @@ def ask_cmd(
                 or is_mapika(checkpoint, revision)
                 or is_kev(checkpoint, revision)
                 or is_elephant(checkpoint, revision)
+                or is_wald(checkpoint, revision)
+                or is_intern(checkpoint, revision)
+                or is_pplx(checkpoint, revision)
             )
             if not vendor:
                 raise typer.BadParameter(

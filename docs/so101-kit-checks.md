@@ -197,12 +197,38 @@ command serves every model below (`--device cuda`, `mps` or `cpu`; `mlx` where n
 | h2oai/h2o-lightning-4b | `strands-decider serve h2oai/h2o-lightning-4b --revision v1.2.3 --attention one-way --noul-floor 0 --device mps` | `--noul-floor 0` keeps raw yes/no probabilities; `--vision` for images; MLX and GGUF builds too ([docs/h2o-lightning.md](h2o-lightning.md)) |
 | Cloudflare/clef-flash | `strands-decider serve Cloudflare/clef-flash --device cuda` | `--device mps` on a 32 GB+ Mac; images always on ([docs/clef.md](clef.md)) |
 | Mapika/decider-4b | `strands-decider serve Mapika/decider-4b --device mps` | text only (images: its own server, below); yes/no answers at its own temperature 0.05 ([docs/mapika-decider.md](mapika-decider.md)) |
+| Mapika/decider-2b | `strands-decider serve Mapika/decider-2b --device mps` | same Mapika engine as decider-4b; text only ([docs/mapika-decider.md](mapika-decider.md)) |
+| Mapika/decider-0.8b | `strands-decider serve Mapika/decider-0.8b --device mps` | same Mapika engine; single temperature 1.03 ([docs/mapika-decider.md](mapika-decider.md)) |
+| org2ai/Wald-4B | `strands-decider serve org2ai/Wald-4B --device mps --noul-floor 0` | text only; `--noul-floor 0` keeps the tempered yes/no probability ([docs/wald.md](wald.md)) |
+| internlm/Intern-Decision-4B | `strands-decider serve internlm/Intern-Decision-4B --device mps` | text only; also Intern-Decision-2B and Intern-Decision-0.8B ([docs/intern-decision.md](intern-decision.md)) |
+| perplexity-ai/pplx-decider-flash-v1.2 | `strands-decider serve perplexity-ai/pplx-decider-flash-v1.2 --device mps` | text only; also v1.3 ([docs/pplx-decider.md](pplx-decider.md)) |
 | jaredpalmer/kev-4b | `strands-decider serve jaredpalmer/kev-4b --device mps` | text only; the base `Qwen/Qwen3.5-4B-Base` is downloaded and the LoRA merged at load ([docs/kev.md](kev.md)) |
 | baselabs/elephant-1 | `strands-decider serve baselabs/elephant-1 --device mps` | text only; about 19 GB (a 32 GB+ Mac, or a 24 GB GPU with `--device cuda`); block attention read from its `config.json` ([docs/elephant.md](elephant.md)) |
 
 `strands-decider ask <model> --state "..." --noul "..."` answers one question from the command
 line with the same loading rules. Point the kit at any of these servers with
 `DECIDER_URL=http://127.0.0.1:<port>`.
+
+### Smoke on this Mac (MPS bf16)
+
+The popular checkpoints added after the kit table above were loaded on the same 36 GB
+Apple-silicon Mac, 2026-12-17 and 18. Each answered the door request
+(`Is the door open?` and a two-option next action). The SO-101 kit scores are still the
+earlier table; these rows only show that the engine loads and answers.
+
+| Model | Door yes/no | Next action | Notes |
+|---|---:|---|---|
+| Mapika/decider-2b | 1.000 | `close` 0.946, confidence 0.892 | existing Mapika engine |
+| Mapika/decider-0.8b | 0.988 | `close` 0.713, confidence 0.426 | existing Mapika engine |
+| org2ai/Wald-4B | 0.943 | `close` 0.621, confidence 0.243 | `--noul-floor 0` |
+| internlm/Intern-Decision-4B | 0.963 | `leave` 0.608, confidence 0.216 | |
+| internlm/Intern-Decision-0.8B | 0.731 | `leave` 0.523, confidence 0.046 | |
+| perplexity-ai/pplx-decider-flash-v1.2 | 0.995 | `close` 0.540, confidence 0.080 | protocol v3, one joint sequence |
+| perplexity-ai/pplx-decider-flash-v1.3 | 0.998 | `close` 0.818, confidence 0.636 | protocol v4, separate mode |
+
+`strands-decider ask` on the local v1.2 and v1.3 snapshots also answered the yes/no question
+(0.990 and 0.998). Intern-Decision-2B uses the same Intern engine; its weights were not
+downloaded for this smoke.
 
 ## Reproducing
 

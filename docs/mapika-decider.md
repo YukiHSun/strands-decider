@@ -1,9 +1,12 @@
-# Mapika decider (Mapika/decider-4b)
+# Mapika decider (Mapika/decider-4b, decider-2b and decider-0.8b)
 
-This fork branch also reads [`Mapika/decider-4b`](https://huggingface.co/Mapika/decider-4b), a 4B
-decision model built on Qwen3.5-4B-Base (weights Apache-2.0), from Python (`load_engine`), from
-`strands-decider ask` and from `strands-decider serve`. It is served through the same
-`POST /v1/systemone` API, and its answers have the same shape as a strands-decider checkpoint's.
+This fork branch also reads the Mapika decider family
+[`Mapika/decider-4b`](https://huggingface.co/Mapika/decider-4b),
+[`Mapika/decider-2b`](https://huggingface.co/Mapika/decider-2b) and
+[`Mapika/decider-0.8b`](https://huggingface.co/Mapika/decider-0.8b)
+(weights Apache-2.0), from Python (`load_engine`), from
+`strands-decider ask` and from `strands-decider serve`. They are served through the same
+`POST /v1/systemone` API, and their answers have the same shape as a strands-decider checkpoint's.
 No code from the release is run: `src/strands_decider/mapika.py` carries its prompt rendering and
 readout, ported from the release's own server ([Mapika/decider](https://github.com/Mapika/decider),
 Apache-2.0).
@@ -15,17 +18,20 @@ A Mapika decider checkpoint is recognised by `decider_config.json` and no
 
 ```bash
 strands-decider serve Mapika/decider-4b --device mps        # or cuda / cpu; bf16, about 8.5 GB
+strands-decider serve Mapika/decider-2b --device mps        # the most-downloaded Mapika checkpoint
+strands-decider serve Mapika/decider-0.8b --device mps
 strands-decider ask Mapika/decider-4b --device mps --state "The door is open." --noul "Is the door open?"
 ```
 
 - Torch devices only (`cuda`, `mps`, `cpu`); `--device mlx`, `--device-map` and `--vision` are
   refused. The release's `vision/` folder is not downloaded: images are not supported here (use
   the release's server with `DECIDER_IMAGES=1` for images).
-- Only the plain prompt layout is read (every released decider-4b uses it); a checkpoint whose
-  `decider_config.json` names the chat layout is refused.
-- `--noul-floor` does not apply. decider-4b's own `decider_config.json` reads yes/no answers at
-  temperature 0.05, so they come out near 0 or 1; `/health` reports the temperature of each answer
-  type.
+- Only the plain prompt layout is read (decider-4b and decider-2b name it; decider-0.8b omits
+  `layout`, which this branch treats as plain). A checkpoint whose `decider_config.json` names
+  the chat layout is refused.
+- `--noul-floor` does not apply. decider-4b and decider-2b read yes/no answers at temperature
+  0.05, so they come out near 0 or 1. decider-0.8b uses its single temperature 1.03.
+  `/health` reports the temperature of each answer type.
 
 ## How a request is read
 
@@ -48,6 +54,11 @@ uses the same formula) and `derive_score_confidence` for score (the release uses
 and rounds the score to 2 places).
 
 ## How it was checked
+
+Mapika/decider-2b and Mapika/decider-0.8b use the same engine. On this Mac (MPS bf16,
+2026-12-17) they answered the door smoke in
+[docs/so101-kit-checks.md](so101-kit-checks.md). The SO-101 kit scores below are for
+decider-4b only.
 
 Revision `585473dec4fa93f0325c2bf02dda7273b61f44c1` (the release server reports
 `decider-4b-v2.1`), `--device mps` on an Apple M-series Mac (36 GB), 2026-11-11.

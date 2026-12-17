@@ -34,19 +34,25 @@
 <hr>
 
 > [!NOTE]
-> **This fork branch (`feat/clef-flash`) adds five decision models from other vendors, on top of current upstream `main`:**
+> **This fork branch (`feat/clef-flash`) adds decision models from other vendors, on top of current upstream `main`:**
 > [h2oai/h2o-lightning-4b](https://huggingface.co/h2oai/h2o-lightning-4b),
 > [Cloudflare/clef-flash](https://huggingface.co/Cloudflare/clef-flash),
-> [Mapika/decider-4b](https://huggingface.co/Mapika/decider-4b),
-> [jaredpalmer/kev-4b](https://huggingface.co/jaredpalmer/kev-4b) and
-> [baselabs/elephant-1](https://huggingface.co/baselabs/elephant-1).
+> [Mapika/decider-4b](https://huggingface.co/Mapika/decider-4b) (and the 2B / 0.8B siblings),
+> [jaredpalmer/kev-4b](https://huggingface.co/jaredpalmer/kev-4b),
+> [baselabs/elephant-1](https://huggingface.co/baselabs/elephant-1),
+> [org2ai/Wald-4B](https://huggingface.co/org2ai/Wald-4B),
+> [internlm/Intern-Decision-4B](https://huggingface.co/internlm/Intern-Decision-4B) (and 2B / 0.8B) and
+> [perplexity-ai/pplx-decider-flash-v1.2](https://huggingface.co/perplexity-ai/pplx-decider-flash-v1.2) (and v1.3).
 > `strands-decider ask` and `strands-decider serve` load each the same way as a strands-decider
 > checkpoint, behind the same `POST /v1/systemone` API and with the same answer shape.
 >
 > ```bash
 > strands-decider serve Cloudflare/clef-flash --device cuda        # or --device mps
 > strands-decider serve h2oai/h2o-lightning-4b --revision v1.2.3 --attention one-way --noul-floor 0 --device mps
-> strands-decider serve Mapika/decider-4b --device mps          # text only
+> strands-decider serve Mapika/decider-2b --device mps          # text only; also 4b and 0.8b
+> strands-decider serve org2ai/Wald-4B --device mps --noul-floor 0
+> strands-decider serve internlm/Intern-Decision-4B --device mps
+> strands-decider serve perplexity-ai/pplx-decider-flash-v1.2 --device mps
 > strands-decider serve jaredpalmer/kev-4b --device mps         # text only
 > strands-decider serve baselabs/elephant-1 --device mps        # text only; 9B, a 32 GB+ Mac or a 24 GB GPU
 > ```
@@ -64,6 +70,11 @@
 > | h2o-lightning-4b (4B) | **this branch** | torch, MLX, images, or a llama-server running its GGUF build; `--noul-floor 0` keeps raw yes/no probabilities | [docs/h2o-lightning.md](docs/h2o-lightning.md) | 15 / 15 | 0 |
 > | clef-flash (9B, Apache-2.0) | **this branch** | torch (`cuda`, `mps`, `cpu`), images; answers match the release's reference implementation exactly | [docs/clef.md](docs/clef.md) | 13 / 15 | 1 |
 > | Mapika/decider-4b (4B) | **this branch** | torch (`cuda`, `mps`, `cpu`), text only; same skill and verdict as the release's own server on 19 of 19 kit requests | [docs/mapika-decider.md](docs/mapika-decider.md) | 14 / 15 | 0 |
+> | Mapika/decider-2b (2B) | **this branch** | same Mapika engine as decider-4b; text only | [docs/mapika-decider.md](docs/mapika-decider.md) | not run | — |
+> | Mapika/decider-0.8b (0.8B) | **this branch** | same Mapika engine; text only; single temperature 1.03 | [docs/mapika-decider.md](docs/mapika-decider.md) | not run | — |
+> | org2ai/Wald-4B (4B) | **this branch** | torch (`cuda`, `mps`, `cpu`), text only; native one-pass letter reader; `--noul-floor 0` keeps the tempered yes/no probability | [docs/wald.md](docs/wald.md) | not run | — |
+> | internlm/Intern-Decision-4B (4B) | **this branch** | torch (`cuda`, `mps`, `cpu`), text only; also 2B and 0.8B | [docs/intern-decision.md](docs/intern-decision.md) | not run | — |
+> | perplexity-ai/pplx-decider-flash-v1.2 (4B) | **this branch** | torch (`cuda`, `mps`, `cpu`), text only; also v1.3 | [docs/pplx-decider.md](docs/pplx-decider.md) | not run | — |
 > | jaredpalmer/kev-4b (4B) | **this branch** | torch (`cuda`, `mps`, `cpu`), text only; LoRA merged into its base at load; same skill as the release's own server on 19 of 19 kit requests | [docs/kev.md](docs/kev.md) | 7 / 15 | 1 |
 > | baselabs/elephant-1 (9B, MIT) | **this branch** | torch (`cuda`, `mps`, `cpu`), text only; block attention read from its `config.json`; same skill and verdict as the release's own runtime on 19 of 19 kit requests | [docs/elephant.md](docs/elephant.md) | 15 / 15 | 0 |
 > | Jev 1.14 (reference) | hosted TypeSafe API | — | — | 15 / 15 | 0 |
@@ -286,8 +297,10 @@ needs a CUDA GPU, so it was run on a Colab L4 as the reference: 67 of 67 answers
 option (largest probability difference 0.026), and on the SO-101 kit it gave the same skill and
 verdict on 19 of 19 requests. Usage and the check: [docs/elephant.md](docs/elephant.md).
 
-The six models side by side (these five and hosted Jev), with the commands, revisions and
-pitfalls to repeat each run: [docs/so101-kit-checks.md](docs/so101-kit-checks.md).
+The models side by side (the kit-checked vendors and hosted Jev), with the commands, revisions and
+pitfalls to repeat each run: [docs/so101-kit-checks.md](docs/so101-kit-checks.md). The popular
+checkpoints added later (Mapika 2B / 0.8B, Wald-4B, Intern-Decision, pplx-decider-flash) are
+served by the same commands; their SO-101 kit scores are not in that table yet.
 
 #### Running the other vendors' models with `strands-decider serve`
 
@@ -304,6 +317,11 @@ pip install -e .    # or: uv pip install -e .
 strands-decider serve h2oai/h2o-lightning-4b --revision v1.2.3 --attention one-way --noul-floor 0 --device mps
 strands-decider serve Cloudflare/clef-flash --device cuda        # 9B; --device mps on a 32 GB+ Mac
 strands-decider serve Mapika/decider-4b --device mps
+strands-decider serve Mapika/decider-2b --device mps
+strands-decider serve Mapika/decider-0.8b --device mps
+strands-decider serve org2ai/Wald-4B --device mps --noul-floor 0
+strands-decider serve internlm/Intern-Decision-4B --device mps
+strands-decider serve perplexity-ai/pplx-decider-flash-v1.2 --device mps
 strands-decider serve jaredpalmer/kev-4b --device mps
 strands-decider serve baselabs/elephant-1 --device mps --port 8748
 
@@ -329,6 +347,11 @@ strands-decider ask baselabs/elephant-1 --device mps --state "The door is open."
 | h2oai/h2o-lightning-4b | about 9 GB | cuda, mps, cpu, mlx (light builds), GGUF via llama-server | `--vision` | `--noul-floor 0` for raw yes/no probabilities ([docs/h2o-lightning.md](docs/h2o-lightning.md)) |
 | Cloudflare/clef-flash | about 19 GB | cuda, mps, cpu | always on | answers match the release's reference exactly ([docs/clef.md](docs/clef.md)) |
 | Mapika/decider-4b | about 8.5 GB | cuda, mps, cpu | no | yes/no answers at its own temperature 0.05 ([docs/mapika-decider.md](docs/mapika-decider.md)) |
+| Mapika/decider-2b | about 4 GB | cuda, mps, cpu | no | same engine as decider-4b ([docs/mapika-decider.md](docs/mapika-decider.md)) |
+| Mapika/decider-0.8b | about 1.5 GB | cuda, mps, cpu | no | same engine; temperature 1.03 ([docs/mapika-decider.md](docs/mapika-decider.md)) |
+| org2ai/Wald-4B | about 9 GB | cuda, mps, cpu | no | `--noul-floor 0` for the tempered yes/no probability ([docs/wald.md](docs/wald.md)) |
+| internlm/Intern-Decision-4B | about 9 GB | cuda, mps, cpu | no | also 2B and 0.8B ([docs/intern-decision.md](docs/intern-decision.md)) |
+| perplexity-ai/pplx-decider-flash-v1.2 | about 9 GB | cuda, mps, cpu | no | also v1.3 ([docs/pplx-decider.md](docs/pplx-decider.md)) |
 | jaredpalmer/kev-4b | adapter + about 9 GB base | cuda, mps, cpu | no | the base is downloaded and the LoRA merged at load ([docs/kev.md](docs/kev.md)) |
 | baselabs/elephant-1 | about 19 GB | cuda (24 GB is enough), mps (32 GB+ Mac), cpu | no | block attention from its `config.json`; mask-based attention only (sdpa or eager) ([docs/elephant.md](docs/elephant.md)) |
 

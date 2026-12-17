@@ -33,11 +33,15 @@ from .elephant import ElephantEngine, is_elephant, load_elephant_engine
 from .elephant import resolve as resolve_elephant
 from .h2o import H2OEngine, H2OEngineConfig, is_h2o, load_h2o_engine, resolve
 from .infer import EngineConfig, PreparedRequest, SystemOneEngine, load_mlx
+from .intern import InternEngine, is_intern, load_intern_engine
+from .intern import resolve as resolve_intern
 from .kev import KevEngine, is_kev, load_kev_engine
 from .kev import resolve as resolve_kev
 from .mapika import MapikaEngine, is_mapika, load_mapika_engine
 from .mapika import resolve as resolve_mapika
 from .modeling import StrandsDeciderModel, refuse_token_readout
+from .pplx import PplxEngine, is_pplx, load_pplx_engine
+from .pplx import resolve as resolve_pplx
 from .refusals import EngineBusy, RequestRefused
 from .schema import (
     ChoiceQuestion,
@@ -47,6 +51,8 @@ from .schema import (
     SystemOneRequest,
     SystemOneResponse,
 )
+from .wald import WaldEngine, is_wald, load_wald_engine
+from .wald import resolve as resolve_wald
 
 logger = logging.getLogger(__name__)
 
@@ -187,7 +193,15 @@ class _Pending:
 
 
 def warm_up(
-    engine: SystemOneEngine | H2OEngine | ClefEngine | MapikaEngine | KevEngine | ElephantEngine,
+    engine: SystemOneEngine
+    | H2OEngine
+    | ClefEngine
+    | MapikaEngine
+    | KevEngine
+    | ElephantEngine
+    | WaldEngine
+    | InternEngine
+    | PplxEngine,
     max_batch: int,
     vision: bool = False,
 ) -> None:
@@ -217,7 +231,15 @@ def warm_up(
 
 
 def _warm_up_image(
-    engine: SystemOneEngine | H2OEngine | ClefEngine | MapikaEngine | KevEngine | ElephantEngine,
+    engine: SystemOneEngine
+    | H2OEngine
+    | ClefEngine
+    | MapikaEngine
+    | KevEngine
+    | ElephantEngine
+    | WaldEngine
+    | InternEngine
+    | PplxEngine,
     state: str,
     question: Question,
 ) -> None:
@@ -275,7 +297,16 @@ def create_app(
     device_map: str | None = None,
     warmup: bool = True,
     build_engine: Callable[
-        [], SystemOneEngine | H2OEngine | ClefEngine | MapikaEngine | KevEngine | ElephantEngine
+        [],
+        SystemOneEngine
+        | H2OEngine
+        | ClefEngine
+        | MapikaEngine
+        | KevEngine
+        | ElephantEngine
+        | WaldEngine
+        | InternEngine
+        | PplxEngine,
     ]
     | None = None,
     max_concurrency: int | None = None,
@@ -294,8 +325,9 @@ def create_app(
 
     A strands-decider decision checkpoint (decision_config.json) takes the v2 path with
     `dtype`, `queue_timeout`, `revision` and `max_length`. An h2o-lightning checkpoint is
-    read with `attention` and optional `noul_floor` / `engine="llama-server"`; Clef, Mapika,
-    Kev and elephant-1 use this branch's engines. Other v1 strands-decider checkpoints keep
+    read with `attention` and optional `noul_floor` / `engine="llama-server"`; Wald uses
+    `noul_floor` the same way. Clef, Mapika, Kev, elephant-1, Intern-Decision and
+    pplx-decider-flash use this branch's engines. Other v1 strands-decider checkpoints keep
     the previous path.
     """
     from .h2o import ATTENTION_MODES, ENGINES, MLX_IMAGES_UNSUPPORTED, check_noul_floor
@@ -339,7 +371,9 @@ def create_app(
             ("--noul-floor", noul_floor),
         ):
             if value is not None:
-                raise ValueError(f"{flag} is not supported for strands-decider decision checkpoints")
+                raise ValueError(
+                    f"{flag} is not supported for strands-decider decision checkpoints"
+                )
         decision = load_decision_engine(
             checkpoint,
             device=device,
@@ -380,6 +414,9 @@ def create_app(
             or is_mapika(checkpoint, revision)
             or is_kev(checkpoint, revision)
             or is_elephant(checkpoint, revision)
+            or is_wald(checkpoint, revision)
+            or is_intern(checkpoint, revision)
+            or is_pplx(checkpoint, revision)
         )
         if not vendor:
             raise ValueError("--revision is not supported for v1 model checkpoints")
@@ -402,7 +439,15 @@ def create_app(
     )
 
     def _default_build_engine() -> (
-        SystemOneEngine | H2OEngine | ClefEngine | MapikaEngine | KevEngine | ElephantEngine
+        SystemOneEngine
+        | H2OEngine
+        | ClefEngine
+        | MapikaEngine
+        | KevEngine
+        | ElephantEngine
+        | WaldEngine
+        | InternEngine
+        | PplxEngine
     ):
         if engine == "llama-server":
             llama = load_engine(
@@ -480,6 +525,46 @@ def create_app(
                 model_name=resolved_name,
                 attn_implementation=attn_implementation,
             )
+        wald_path = resolve_wald(checkpoint, revision)
+        if wald_path is not None:
+            if device == "mlx" or device_map or vision:
+                raise ValueError(
+                    "a Wald checkpoint runs on one torch device (cuda, mps or cpu), text only: "
+                    "--device mlx, --device-map and --vision are not supported for it"
+                )
+            return load_wald_engine(
+                wald_path,
+                device=device,
+                model_name=resolved_name,
+                attn_implementation=attn_implementation,
+                noul_floor=floor,
+            )
+        intern_path = resolve_intern(checkpoint, revision)
+        if intern_path is not None:
+            if device == "mlx" or device_map or vision:
+                raise ValueError(
+                    "an Intern-Decision checkpoint runs on one torch device (cuda, mps or cpu), "
+                    "text only: --device mlx, --device-map and --vision are not supported for it"
+                )
+            return load_intern_engine(
+                intern_path,
+                device=device,
+                model_name=resolved_name,
+                attn_implementation=attn_implementation,
+            )
+        pplx_path = resolve_pplx(checkpoint, revision)
+        if pplx_path is not None:
+            if device == "mlx" or device_map or vision:
+                raise ValueError(
+                    "a pplx-decider-flash checkpoint runs on one torch device (cuda, mps or cpu), "
+                    "text only: --device mlx, --device-map and --vision are not supported for it"
+                )
+            return load_pplx_engine(
+                pplx_path,
+                device=device,
+                model_name=resolved_name,
+                attn_implementation=attn_implementation,
+            )
         if vision:
             from .vision import load_vision_engine
 
@@ -502,6 +587,8 @@ def create_app(
         if isinstance(loaded, H2OEngine) and floor is not None:
             # --noul-floor: the yes/no floor of an h2o-lightning engine, whatever its backend.
             loaded.cfg.noul_floor = floor
+        if isinstance(loaded, WaldEngine) and floor is not None:
+            loaded.cfg.noul_floor = None if floor == 0 else floor
         app.state.engine = loaded
         batcher: MicroBatcher | None = None
         app.state.batcher = None
@@ -532,7 +619,15 @@ def create_app(
                     # A Clef engine answers a request in one forward of one record, whatever
                     # its number of questions: the three kinds suffice there too.
                     one = isinstance(
-                        loaded, H2OEngine | ClefEngine | MapikaEngine | KevEngine | ElephantEngine
+                        loaded,
+                        H2OEngine
+                        | ClefEngine
+                        | MapikaEngine
+                        | KevEngine
+                        | ElephantEngine
+                        | WaldEngine
+                        | InternEngine
+                        | PplxEngine,
                     )
                     warm_up(loaded, 1 if one else max_batch, vision=vision)
             if tune_enabled:
@@ -581,7 +676,17 @@ def create_app(
         batcher: MicroBatcher | None = http.app.state.batcher
         fields = (
             eng.health_fields()
-            if isinstance(eng, H2OEngine | ClefEngine | MapikaEngine | KevEngine | ElephantEngine)
+            if isinstance(
+                eng,
+                H2OEngine
+                | ClefEngine
+                | MapikaEngine
+                | KevEngine
+                | ElephantEngine
+                | WaldEngine
+                | InternEngine
+                | PplxEngine,
+            )
             else {
                 "base_model": eng.model.config.base_model,
                 "max_length": eng.model.config.max_length,
@@ -608,7 +713,15 @@ def create_app(
         }
 
     def evaluate(
-        eng: SystemOneEngine | H2OEngine | ClefEngine | MapikaEngine | KevEngine | ElephantEngine,
+        eng: SystemOneEngine
+        | H2OEngine
+        | ClefEngine
+        | MapikaEngine
+        | KevEngine
+        | ElephantEngine
+        | WaldEngine
+        | InternEngine
+        | PplxEngine,
         request: SystemOneRequest,
     ) -> SystemOneResponse:
         batcher: MicroBatcher | None = app.state.batcher
