@@ -12,7 +12,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -468,7 +468,7 @@ def main() -> int:
     bucket_name = f"strands-decider-benchmark-{args.account}-{suffix}"
     object_prefix = f"runs/{suffix}"
     lambda_statement_id = f"benchmark-{suffix}"
-    delete_after = (datetime.now(timezone.utc) + timedelta(hours=8)).isoformat(timespec="seconds")
+    delete_after = (datetime.now(UTC) + timedelta(hours=8)).isoformat(timespec="seconds")
     instance_id: str | None = None
     group_id: str | None = None
     role_created = False
@@ -529,6 +529,13 @@ def main() -> int:
                     f"arn:aws:sagemaker:{region}:{args.account}:endpoint/{endpoint}"
                     for endpoint in target["endpoints"]
                 ]
+                inference_components = environment["sagemaker"].get("inference_components") or {}
+                components = [inference_components.get(model) for model in selected_models]
+                endpoint_arns += [
+                    f"arn:aws:sagemaker:{region}:{args.account}:inference-component/{component}"
+                    for component in components
+                    if component
+                ]
                 target_statements = [
                     {
                         "Sid": "DescribeEndpoints",
@@ -536,6 +543,7 @@ def main() -> int:
                         "Action": [
                             "sagemaker:DescribeEndpoint",
                             "sagemaker:DescribeEndpointConfig",
+                            "sagemaker:DescribeInferenceComponent",
                         ],
                         "Resource": "*",
                     },

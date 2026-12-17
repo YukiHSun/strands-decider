@@ -136,6 +136,25 @@ def serve_cmd(
         "--max-batch-tokens",
         help="Also cap one forward's padded tokens (questions x longest state + question); for long-context torsos.",
     ),
+    batching: bool | None = typer.Option(
+        None,
+        "--batching/--no-batching",
+        help="Batch concurrent v1 requests into shared forwards, bounded by --max-batch and "
+        "--max-batch-tokens. Default: on for v1 CUDA, off elsewhere.",
+    ),
+    batch_wait_ms: float = typer.Option(
+        0.0,
+        "--batch-wait-ms",
+        min=0.0,
+        help="With batching: wait up to this many ms for requests to join a forward. "
+        "0 (default) takes only what is already queued.",
+    ),
+    batch_tune: bool | None = typer.Option(
+        None,
+        "--batch-tune/--no-batch-tune",
+        help="With batching: profile representative forwards at startup and cap shared "
+        "forwards at the fastest size. Default: on for v1 CUDA.",
+    ),
     device_map: str | None = typer.Option(
         None,
         "--device-map",
@@ -156,6 +175,13 @@ def serve_cmd(
         "--dtype",
         help="float32 or bfloat16. Default: float32 on cpu, bfloat16 on cuda and mps. Not "
         "supported for v1 model checkpoints.",
+    ),
+    quantization: str | None = typer.Option(
+        None,
+        "--quantization",
+        help="4bit or 8bit: load the model's linear layers with bitsandbytes, for less GPU "
+        "memory and a small change of the probabilities. CUDA only, with the quantization extra. "
+        "Not supported for v1 model checkpoints.",
     ),
     queue_timeout: float = typer.Option(
         60.0,
@@ -210,9 +236,13 @@ def serve_cmd(
             max_batch=max_batch,
             vision=vision,
             max_batch_tokens=max_batch_tokens,
+            batching=batching,
+            batch_wait_ms=batch_wait_ms,
+            batch_tune=batch_tune,
             device_map=device_map,
             warmup=warmup,
             dtype=dtype,
+            quantization=quantization,
             max_concurrency=max_concurrency,
             queue_timeout=queue_timeout,
             revision=revision,
@@ -228,6 +258,71 @@ def serve_cmd(
     console.print(f"[green]serving[/] {checkpoint} on http://{host}:{port} ({selected_device})")
     # Single worker: the model owns the GPU, and forking more would just duplicate it.
     uvicorn.run(app_, host=host, port=port, workers=1)
+
+
+@app.command("serve-vllm")
+def serve_vllm_cmd(
+    model: str = typer.Argument(..., help="checkpoint directory or Hub repo id"),
+    revision: str | None = typer.Option(None, "--revision"),
+    host: str = typer.Option("127.0.0.1", "--host"),
+    port: int = typer.Option(8000, "--port"),
+    served_model_name: str = typer.Option("strands-decider", "--served-model-name"),
+    max_length: int | None = typer.Option(None, "--max-length"),
+    max_num_batched_tokens: int | None = typer.Option(None, "--max-num-batched-tokens"),
+    max_num_seqs: int | None = typer.Option(None, "--max-num-seqs"),
+    gpu_memory_utilization: float = typer.Option(0.90, "--gpu-memory-utilization"),
+    limit_concurrency: int = typer.Option(128, "--limit-concurrency"),
+) -> None:
+    """Serve POST /v1/systemone on vLLM (text-only, needs the 'vllm' extra).
+
+    Separate from `serve` because the flag surface (vLLM engine args, text-only E2B, FlashAttention
+    only) does not overlap with the transformers/MLX backends. See docs/inference.md.
+    """
+    import argparse
+    import os
+
+    # Set the plugin opt-in before vLLM is imported anywhere; the var inherits into every
+    # worker subprocess vLLM spawns so `register()` runs in the engine and workers both.
+    os.environ["STRANDS_DECIDER_VLLM_PLUGIN"] = "1"
+    for key, value in {
+        "VLLM_HOST_IP": "127.0.0.1",
+        "GLOO_SOCKET_IFNAME": "lo",
+        "NCCL_SOCKET_IFNAME": "lo",
+    }.items():
+        os.environ.setdefault(key, value)
+    import sys
+
+    try:
+        from .vllm.server import serve
+    except ModuleNotFoundError as error:
+        if error.name == "vllm" or (error.name or "").startswith("vllm."):
+            if sys.platform == "linux":
+                hint = "install it with `pip install 'strands-decider[vllm]'`"
+            else:
+                # The [vllm] extra carries `sys_platform == 'linux'`, so on macOS / Windows
+                # pip install 'strands-decider[vllm]' resolves without pulling vLLM in. Direct
+                # the operator to a Linux host instead of looping on the same no-op command.
+                hint = (
+                    f"the [vllm] extra is Linux-only (sys_platform={sys.platform!r}); "
+                    "serve from a Linux host or use `strands-decider serve` on this machine"
+                )
+            typer.echo(f"the vllm extra is not installed; {hint} ({error})", err=True)
+            raise typer.Exit(code=2) from error
+        raise
+    serve(
+        argparse.Namespace(
+            model=model,
+            revision=revision,
+            host=host,
+            port=port,
+            served_model_name=served_model_name,
+            max_length=max_length,
+            max_num_batched_tokens=max_num_batched_tokens,
+            max_num_seqs=max_num_seqs,
+            gpu_memory_utilization=gpu_memory_utilization,
+            limit_concurrency=limit_concurrency,
+        )
+    )
 
 
 @app.command("ask")
@@ -261,6 +356,13 @@ def ask_cmd(
         help="float32 or bfloat16. Default: float32 on cpu, bfloat16 on cuda and mps. Only "
         "for strands-decider decision checkpoints.",
     ),
+    quantization: str | None = typer.Option(
+        None,
+        "--quantization",
+        help="4bit or 8bit: load the model's linear layers with bitsandbytes, for less GPU "
+        "memory and a small change of the probabilities. CUDA only, with the quantization extra. "
+        "Not supported for v1 model checkpoints.",
+    ),
     attention: str | None = typer.Option(
         None,
         "--attention",
@@ -275,7 +377,7 @@ def ask_cmd(
     noul_floor: float | None = typer.Option(None, "--noul-floor", help=_NOUL_FLOOR_HELP),
 ) -> None:
     """Ask one state a set of typed questions from the command line."""
-    from .infer import EngineConfig, load_engine
+    from .infer import load_engine
 
     questions: dict[str, Question] = {}
     for i, q in enumerate(noul or []):
@@ -325,10 +427,14 @@ def ask_cmd(
         }
         try:
             decision = load_decision_engine(
-                checkpoint, device=selected_device, dtype=dtype, revision=revision
+                checkpoint,
+                device=selected_device,
+                dtype=dtype,
+                quantization=quantization,
+                revision=revision,
             )
             response = decision.evaluate(Request.model_validate(request))
-        except ValueError as e:  # a device or dtype, an image or a prompt it refuses
+        except ValueError as e:  # a device, dtype or quantization, an image or a prompt it refuses
             raise typer.BadParameter(str(e)) from e
     else:
         if dtype is not None:
@@ -336,6 +442,34 @@ def ask_cmd(
                 "--dtype is not supported for v1 model checkpoints",
                 param_hint="--dtype",
             )
+        if quantization is not None:
+            raise typer.BadParameter(
+                "--quantization is not supported for v1 model checkpoints",
+                param_hint="--quantization",
+            )
+        if revision is not None:
+            from .clef import is_clef
+            from .elephant import is_elephant
+            from .h2o import is_h2o
+            from .kev import is_kev
+            from .mapika import is_mapika
+
+            vendor = (
+                engine != "local"
+                or attention is not None
+                or noul_floor is not None
+                or llama_server_url is not None
+                or is_h2o(checkpoint, revision)
+                or is_clef(checkpoint, revision)
+                or is_mapika(checkpoint, revision)
+                or is_kev(checkpoint, revision)
+                or is_elephant(checkpoint, revision)
+            )
+            if not vendor:
+                raise typer.BadParameter(
+                    "--revision is not supported for v1 model checkpoints",
+                    param_hint="--revision",
+                )
         from .h2o import MLX_IMAGES_UNSUPPORTED
 
         if images and selected_device == "mlx" and engine == "local":

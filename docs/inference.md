@@ -63,11 +63,25 @@ Metal through mlx-lm.
 - `--vision` loads the vision tower on the v1 Qwen3.5 checkpoint so requests
   may carry base64 `images`. v2 Gemma 4 models accept images without this
   flag. See [designs/images](../designs/images.md).
-- `--max-concurrency N` caps in-flight requests. Each request runs to
-  completion before another picks it up on the engine.
-- `--max-batch N` sets the per-request question budget.
+- `--max-concurrency N` caps in-flight requests. With v1 batching it bounds
+  how many requests can wait for or use the micro-batcher; v2 checkpoints
+  bound concurrent backend calls and return 503 after `--queue-timeout`.
+- `--max-batch N` sets both the per-request question budget and the v1
+  cross-request row budget.
+- `--batching` and `--no-batching` control v1 cross-request batching. It is
+  on by default for v1 CUDA checkpoints and off for other devices and v2.
+- `--batch-wait-ms N` lets a v1 request wait up to N milliseconds for other
+  queued requests. The default, 0, takes only requests already queued.
+- `--no-batch-tune` skips the v1 CUDA startup profiling run.
 - `--device-map auto` splits a model across multiple GPUs when one is not
   enough.
+- `--quantization 4bit` or `8bit` loads a v2 model's linear layers in 4 or 8
+  bits with bitsandbytes, on `--device cuda`
+  (`pip install "strands-decider[quantization]"`). The weights take about a
+  third or a half of the bfloat16 memory, and the probabilities change a
+  little. It saves memory, not time: a request takes about 1.2 times as long
+  as in bfloat16 in 4 bits, and about 2.2 times in 8 bits. Measurements are in
+  [issue 172](https://github.com/strands-labs/strands-decider/issues/172).
 
 ## Shared-prefix cache
 
@@ -76,8 +90,116 @@ server encodes the state once and reuses the hidden representation for every
 question in the request. For low-latency decisions, pack related questions
 into a single POST rather than opening several.
 
+## Cross-request batching
+
+On CUDA, v1 text checkpoints batch rows from concurrent requests into shared,
+right-padded forwards. One worker owns the device. Each forward stays within
+`--max-batch` rows and `--max-batch-tokens` padded tokens, or 16,384 tokens
+when the token cap is unset. Requests with several questions still use the
+shared-prefix path alone.
+
+At startup, v1 CUDA serving profiles 1, 2, 4, and larger row counts at 256,
+1,024, and 4,096 tokens. It stops when a forward runs out of memory and keeps
+the fastest row count for each width. `--no-batch-tune` skips the profiling
+run. `/health` reports the budgets, tuned caps, cycles, requests, and largest
+number of requests in one cycle.
+
+On one L40S, the v1 `strands-decider-2B-qwen3.5-v1-2610` checkpoint with 32
+requests in flight served 49.1 decisions/s at 256 tokens, versus 6.4 without
+batching. It served 7.77 versus 3.03 at 1,024 tokens and 3.20 versus 1.07 at
+4,096 tokens. Tuned and unbatched serving selected the same answer on 99.58%
+of 1,895 decision prompts; the differences were near ties. Batching can reduce
+throughput when one request already fills the GPU, so use `--no-batching` for
+that workload.
+
+The v2 `DecisionEngine` keeps its existing bounded-concurrency path and does
+not use this v1 row batcher. Passing `--batching`, `--batch-tune`, or a nonzero
+`--batch-wait-ms` for a v2 checkpoint fails before the listener starts instead
+of silently ignoring the setting.
+
+## vLLM serving path
+
+On Linux + NVIDIA, the `[vllm]` extra installs a second entry point,
+`strands-decider serve-vllm`, that runs the same checkpoint on stock
+vLLM 0.34 instead of the default `DecisionEngine` / transformers backend.
+The HTTP API is identical — same `POST /v1/systemone`, same response
+shape — so clients do not change.
+
+```bash
+pip install "strands-decider[vllm]"
+strands-decider serve-vllm StrandsAgents/strands-decider-E2B-gemma4-v2-2611 --port 8000
+```
+
+What this path gives you over the default server:
+
+- Paged KV cache with cross-request prefix caching keyed on the state
+  digest, so the shared prefix is reused across unrelated requests, not
+  just across questions inside one request.
+- vLLM's continuous scheduler, so throughput under concurrent load is
+  bounded by the scheduler rather than a single worker.
+- Same answer and confidence as the transformers backend — the readout
+  head and prefix-bidirectional attention mask are installed in vLLM by
+  a plugin (gated by `STRANDS_DECIDER_VLLM_PLUGIN=1`, which the CLI sets
+  for you).
+
+### Flags worth knowing
+
+The vLLM path has its own flag surface; it does not share `--device`,
+`--batching`, `--quantization`, or the v1 batcher flags with the default
+`serve`.
+
+- `--revision REV` pins the checkpoint revision.
+- `--host`, `--port` set the bind address (loopback by default — a wider
+  bind prints a warning because the server has no authentication).
+- `--served-model-name NAME` names the model in responses and logs.
+- `--max-length N` caps the input tokens the server will accept
+  (`state` + each `questions[*].instructions` tokenized). vLLM
+  pre-allocates its KV cache sized for `N + 1`, so lowering it is the
+  main way to fit a bigger model on a smaller GPU. Defaults to the
+  checkpoint's `decision_config.max_length_validated`. For 31B on one
+  80 GB H100, pass `--max-length 8192`.
+- `--max-num-batched-tokens N` caps tokens per scheduler step. Must be
+  `>= --max-length + 1`; defaults to `--max-length + 1`.
+- `--max-num-seqs N` caps the number of sequences vLLM schedules
+  concurrently. Smaller values trade throughput for lower per-request
+  tail latency.
+- `--gpu-memory-utilization FRAC` is the fraction of each GPU's HBM
+  vLLM claims for weights, activations, and KV cache (default `0.90`).
+  Raise toward `0.95` if you need a few more GB of KV on a tight model;
+  don't go to `1.0` without headroom for activation spikes.
+- `--limit-concurrency N` caps in-flight HTTP requests at the FastAPI
+  layer (default 128). Returns 503 once the ceiling is hit.
+
+What is not a flag yet:
+
+- No `--tensor-parallel-size` / `--data-parallel-size` (see #202).
+- No `--vision` or `--device` — vLLM picks the one CUDA device it sees,
+  and images are refused (see #203).
+
+### GPUs
+
+vLLM picks FlashAttention on Hopper (H100, H200) and Triton attention on
+Ampere (A10G) and Ada (L40S). Both backends go through the same
+prefix-bidirectional split, so the server returns the same answers on
+either. Pass `--attention-backend TRITON_ATTN` to force Triton on Hopper.
+Other backends (xFormers, FlashInfer, …) are refused at startup.
+
+Tested combinations so far:
+
+- **H100:** E2B, E4B, 26B-A4B, 31B (with `--max-length 8192`).
+- **L40S (48 GB):** E2B, E4B.
+- **A10G (24 GB):** E2B. E4B does not fit at the default
+  `--max-length`; lower it to serve E4B on 24 GB.
+
+See [designs/vllm-inference-flow](../designs/vllm-inference-flow.md) for
+how a request moves through the plugin, how the EngineCore patch makes
+prefix-bidirectional attention safe for prefix caching, and what
+`_check_config` refuses.
+
 ## Deeper reading
 
 - [designs/inference](../designs/inference.md) — full operator reference,
   calibration notes, and Mac/MLX kernel details.
+- [designs/vllm-inference-flow](../designs/vllm-inference-flow.md) —
+  vLLM path: plugin opt-in, request shaping, EngineCore patch, readout.
 - [Deployment](deployment/local.md) — local, SageMaker, Lambda, and other hosting targets.

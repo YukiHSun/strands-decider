@@ -698,6 +698,7 @@ HEALTH_KEYS = {
     "device",
     "prefix_cache",
     "vision",
+    "batching",
 }
 BODY = {"state": STATE, "questions": {name: q.model_dump() for name, q in QUESTIONS.items()}}
 
