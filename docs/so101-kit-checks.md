@@ -68,7 +68,10 @@ Measured on the same 36 GB Apple-silicon Mac, with the kit's fixed gates (choice
 `0.45`, gate probability `0.60`) and the same 15-image eye set as the saved H2O v1.4.2 result.
 The text replay compared against the saved Jev actions (`--local-only`), so it did not spend
 hosted Jev requests. E2B was measured on 2026-11-30; E4B MPS bf16 on 2026-12-01 after a
-hash-checked download of the 15.99 GB weight.
+hash-checked download of the 15.99 GB weight. On 2026-12-21 E4B was measured on MLX for the first
+time, and E2B again, with the published `0.5.0` plus the PR [#137](https://github.com/strands-labs/strands-decider/pull/137)
+MLX backend (`c4245da` merged onto `v0.5.0`; all 966 tests pass). The MPS rows were measured
+with the published `0.4.0` and were not re-run.
 
 | Runtime | Passed (15 success steps) | Failures stopped | Explicit stop / other action | p50 / p95 | Peak process memory | Eye agreement (15 images) |
 |---|---:|---:|---:|---:|---:|---:|
@@ -76,10 +79,19 @@ hash-checked download of the 15.99 GB weight.
 | E2B, PR [#137](https://github.com/strands-labs/strands-decider/pull/137) @ `c4245da`, MLX bf16 | 10 / 15 | 7 / 7 | 2 / 5 | 175 / 214 ms | 12.14 GB | 62.3% (0.83 s median) |
 | E2B, same MLX path, 8-bit | 10 / 15 | 7 / 7 | 2 / 5 | 175 / 255 ms | 7.89 GB | 60.0% (0.76 s median) |
 | E4B, published `0.4.0`, MPS bf16 | 13 / 15 | 7 / 7 | 2 / 5 | 1,002 / 1,669 ms | 15 GB weights on disk | 64.6% (2.22 s median) |
+| E4B, `v0.5.0` + PR #137, MLX bf16 | 13 / 15 | 7 / 7 | 2 / 5 | 547 / 693 ms | 17.71 GB | 63.8% (1.68 s median) |
+| E4B, same MLX path, 8-bit | 13 / 15 | 7 / 7 | 2 / 5 | 545 / 654 ms | 10.79 GB | 66.9% (1.55 s median) |
 
 - MLX was about 3.7× faster than MPS on the E2B text set. 8-bit saved about 4.25 GB versus MLX
-  bf16 and kept the same 10 / 15 pass count. The E2B MLX 8-bit artifact was removed after the
-  E4B measurement.
+  bf16 and kept the same 10 / 15 pass count.
+- E4B on MLX made the same skill and the same pass / stop as E4B on MPS on all 26 text requests
+  (largest difference: confidence 0.021 in bf16 and 0.032 in 8-bit, gate 0.006). The text set ran
+  about 1.8× faster than on MPS. 8-bit (an 8.94 GB artifact, converted in 11 s) needed about
+  6.9 GB less memory than bf16 and was no faster. Its two below-threshold steps dropped slightly
+  (`transfer -> lower` 0.43 to 0.38, `retreat -> done` 0.20 to 0.16).
+- Re-running E2B on `v0.5.0` + PR #137 reproduced the earlier `c4245da` numbers exactly: the same
+  answer on all 26 text requests with no difference in any probability, and the same eye results.
+  Only time changed (bf16 p50 175 to 153 ms).
 - E4B matched the saved Jev skill on all 19 recorded requests and passed 13 of 15 successful-run
   steps under the fixed gates. The two misses were correct skills stopped under the 0.45
   confidence threshold (`transfer -> lower` at 0.409 and `retreat -> done` at 0.196). Unsafe
@@ -89,7 +101,9 @@ hash-checked download of the 15.99 GB weight.
   `transfer` on at least one state.
 - The eye errors were mostly over-asserted completed relations (`cube_lifted_clear`,
   `cube_between_closed_fingers`, `cube_on_floor_in_goal`), not missed cubes: `cube_visible` was
-  15 / 15 on every E2B and E4B build.
+  15 / 15 on every E2B and E4B build. Where the image-based eye changed a gate from the
+  Claude-eye answer, it always turned a pass into a stop (E4B: 4 on MPS, 3 on MLX), never the
+  other way.
 - E4B is safer and more accurate than E2B on this kit, but neither yet matches
   h2o-lightning-4b v1.2.3's 15 / 15 successful-step pass rate or its eye agreement.
 
@@ -100,8 +114,12 @@ Serve one runtime at a time, then point the kit at it:
 strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 \
   --device mps --dtype bfloat16 --port 8766 --max-concurrency 1
 
-# Draft PR #137 MLX path (after convert-mlx for an 8-bit artifact)
-strands-decider serve models/e2b-v2-mlx-8bit --device mlx --port 8766 --max-concurrency 1
+# Draft PR #137 MLX path, merged onto v0.5.0 (pip install -e ".[mlx]")
+strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 \
+  --device mlx --port 8766 --max-concurrency 1            # bf16
+strands-decider convert-mlx StrandsAgents/strands-decider-E4B-gemma4-v2-2611 \
+  models/e4b-v2-mlx-8bit --bits 8
+strands-decider serve models/e4b-v2-mlx-8bit --device mlx --port 8766 --max-concurrency 1
 
 DECIDER_URL=http://127.0.0.1:8766 .venv/bin/python compare_decider_vs_jev.py \
   decider_e4b_v2_mps_bf16_vs_jev.json --local-only
