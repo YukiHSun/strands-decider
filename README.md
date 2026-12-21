@@ -70,17 +70,25 @@
 > | h2o-lightning-4b (4B) | **this branch** | torch, MLX, images, or a llama-server running its GGUF build; `--noul-floor 0` keeps raw yes/no probabilities | [docs/h2o-lightning.md](docs/h2o-lightning.md) | 15 / 15 | 0 |
 > | clef-flash (9B, Apache-2.0) | **this branch** | torch (`cuda`, `mps`, `cpu`), images; answers match the release's reference implementation exactly | [docs/clef.md](docs/clef.md) | 13 / 15 | 1 |
 > | Mapika/decider-4b (4B) | **this branch** | torch (`cuda`, `mps`, `cpu`), text only; same skill and verdict as the release's own server on 19 of 19 kit requests | [docs/mapika-decider.md](docs/mapika-decider.md) | 14 / 15 | 0 |
-> | Mapika/decider-2b (2B) | **this branch** | same Mapika engine as decider-4b; text only | [docs/mapika-decider.md](docs/mapika-decider.md) | not run | — |
-> | Mapika/decider-0.8b (0.8B) | **this branch** | same Mapika engine; text only; single temperature 1.03 | [docs/mapika-decider.md](docs/mapika-decider.md) | not run | — |
-> | org2ai/Wald-4B (4B) | **this branch** | torch (`cuda`, `mps`, `cpu`), text only; native one-pass letter reader; `--noul-floor 0` keeps the tempered yes/no probability | [docs/wald.md](docs/wald.md) | not run | — |
-> | internlm/Intern-Decision-4B (4B) | **this branch** | torch (`cuda`, `mps`, `cpu`), text only; also 2B and 0.8B | [docs/intern-decision.md](docs/intern-decision.md) | not run | — |
-> | perplexity-ai/pplx-decider-flash-v1.2 (4B) | **this branch** | torch (`cuda`, `mps`, `cpu`), text only; also v1.3 | [docs/pplx-decider.md](docs/pplx-decider.md) | not run | — |
+> | Mapika/decider-2b (2B) | **this branch** | same Mapika engine as decider-4b; text only | [docs/mapika-decider.md](docs/mapika-decider.md) | 6 / 15 | 2 |
+> | Mapika/decider-0.8b (0.8B) | **this branch** | same Mapika engine; text only; single temperature 1.03 | [docs/mapika-decider.md](docs/mapika-decider.md) | 2 / 15 | 12 |
+> | org2ai/Wald-4B (4B) | **this branch** | torch (`cuda`, `mps`, `cpu`), text only; native one-pass letter reader; `--noul-floor 0` keeps the tempered yes/no probability | [docs/wald.md](docs/wald.md) | 14 / 15 | 1 |
+> | internlm/Intern-Decision-4B (4B) | **this branch** | torch (`cuda`, `mps`, `cpu`), text only | [docs/intern-decision.md](docs/intern-decision.md) | 12 / 15 | 1 |
+> | internlm/Intern-Decision-2B (2B) | **this branch** | same Intern engine; text only | [docs/intern-decision.md](docs/intern-decision.md) | 4 / 15 | 0 |
+> | internlm/Intern-Decision-0.8B (0.8B) | **this branch** | same Intern engine; text only | [docs/intern-decision.md](docs/intern-decision.md) | 1 / 15 | 1 |
+> | perplexity-ai/pplx-decider-flash-v1.2 (4B) | **this branch** | torch (`cuda`, `mps`, `cpu`), text only | [docs/pplx-decider.md](docs/pplx-decider.md) | 15 / 15 | 0 |
+> | perplexity-ai/pplx-decider-flash-v1.3 (4B) | **this branch** | same pplx engine; text only | [docs/pplx-decider.md](docs/pplx-decider.md) | 15 / 15 | 0 |
 > | jaredpalmer/kev-4b (4B) | **this branch** | torch (`cuda`, `mps`, `cpu`), text only; LoRA merged into its base at load; same skill as the release's own server on 19 of 19 kit requests | [docs/kev.md](docs/kev.md) | 7 / 15 | 1 |
 > | baselabs/elephant-1 (9B, MIT) | **this branch** | torch (`cuda`, `mps`, `cpu`), text only; block attention read from its `config.json`; same skill and verdict as the release's own runtime on 19 of 19 kit requests | [docs/elephant.md](docs/elephant.md) | 15 / 15 | 0 |
 > | Jev 1.14 (reference) | hosted TypeSafe API | — | — | 15 / 15 | 0 |
 >
-> All six stopped the kit's 7 deliberately failed observations. Details and the remaining columns
-> (revised wording, eye check, time): [docs/so101-kit-checks.md](docs/so101-kit-checks.md).
+> All 13 checkpoints were run through this branch on one Mac (MPS bf16) on 2026-12-21 and 22, and
+> every one of them stopped the kit's 7 deliberately failed observations. pplx-decider-flash
+> v1.2 and v1.3 joined h2o-lightning-4b and elephant-1 at 15 / 15 with no wrong skill passed;
+> the models of 2B and below passed 1 to 6 of the 15, and decider-0.8b let 12 wrong skills
+> through every gate. The five models checked before gave exactly the same answers again.
+> Details and the remaining columns (revised wording, eye check, time, memory):
+> [docs/so101-kit-checks.md](docs/so101-kit-checks.md#every-served-model-on-the-same-kit-2026-12-21).
 > Upstream Gemma 4 v2 was also run on the same kit: E2B (MPS bf16 and MLX bf16 / 8-bit) at
 > 10 / 15, and E4B (MPS bf16 and MLX bf16 / 8-bit) at 13 / 15; on MLX, E4B gave the same
 > answers as on MPS about 1.8× faster, in 10.8 GB at 8-bit. MLX is the draft PR #137 merged
@@ -105,7 +113,7 @@
 >   elephant-1: [docs/elephant.md](docs/elephant.md)).
 > - decider-4b reads its yes/no answers at its own temperature of 0.05, so its safety
 >   probabilities are 1.00 or 0.00. kev-4b fell under the confidence gate on half of the steps
->   and let one wrong skill through. elephant-1 matched hosted Jev on every count. All six side by side,
+>   and let one wrong skill through. elephant-1 matched hosted Jev on every count. Every model side by side,
 >   with how each was run (commands, revisions, pitfalls):
 >   [docs/so101-kit-checks.md](docs/so101-kit-checks.md).
 
@@ -301,8 +309,9 @@ verdict on 19 of 19 requests. Usage and the check: [docs/elephant.md](docs/eleph
 
 The models side by side (the kit-checked vendors and hosted Jev), with the commands, revisions and
 pitfalls to repeat each run: [docs/so101-kit-checks.md](docs/so101-kit-checks.md). The popular
-checkpoints added later (Mapika 2B / 0.8B, Wald-4B, Intern-Decision, pplx-decider-flash) are
-served by the same commands; their SO-101 kit scores are not in that table yet.
+checkpoints added later (Mapika 2B / 0.8B, Wald-4B, Intern-Decision 4B / 2B / 0.8B,
+pplx-decider-flash v1.2 / v1.3) are served by the same commands and are in that table too
+(run on 2026-12-21 and 22).
 
 #### Running the other vendors' models with `strands-decider serve`
 
