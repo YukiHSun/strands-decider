@@ -14,14 +14,14 @@ import torch
 from fastapi.testclient import TestClient
 
 from strands_decider import elephant, server
+from strands_decider.confidence import (
+    derive_confidence,
+)
 from strands_decider.schema import (
     ChoiceQuestion,
     NoulQuestion,
     ScoreQuestion,
     SystemOneRequest,
-)
-from strands_decider.confidence import (
-    derive_confidence,
 )
 
 

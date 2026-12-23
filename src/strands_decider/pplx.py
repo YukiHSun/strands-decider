@@ -355,8 +355,8 @@ class PplxEngine:
         return "State:\n" + self._text(request.state)
 
     def _v4_question_text(self, question: Question) -> str:
-        return (
-            f"Question:\n{self._instructions(question)}\nOptions:\n" + self._option_block(question)
+        return f"Question:\n{self._instructions(question)}\nOptions:\n" + self._option_block(
+            question
         )
 
     def _v4_context_ids(self, request: SystemOneRequest) -> torch.Tensor:

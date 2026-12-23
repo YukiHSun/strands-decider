@@ -49,6 +49,10 @@ import torch.nn.functional as functional
 from huggingface_hub import hf_hub_download, snapshot_download
 from huggingface_hub.errors import EntryNotFoundError
 
+from .confidence import (
+    derive_confidence,
+    derive_score_confidence,
+)
 from .modeling import CONFIG_NAME, LEGACY_CONFIG_NAME
 from .schema import (
     Answer,
@@ -62,10 +66,6 @@ from .schema import (
     SystemOneRequest,
     SystemOneResponse,
     Usage,
-)
-from .confidence import (
-    derive_confidence,
-    derive_score_confidence,
 )
 
 READOUT_CONFIG = "readout.json"

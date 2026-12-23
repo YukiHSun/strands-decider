@@ -105,7 +105,9 @@ def _engine(protocol_version: int = 3) -> pplx.PplxEngine:
             ),
             temperature=1.0,
             protocol_version=protocol_version,
-            max_length=pplx.DEFAULT_MAX_LENGTH_V4 if protocol_version == 4 else pplx.DEFAULT_MAX_LENGTH,
+            max_length=pplx.DEFAULT_MAX_LENGTH_V4
+            if protocol_version == 4
+            else pplx.DEFAULT_MAX_LENGTH,
         ),
     )
 

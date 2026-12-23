@@ -15,14 +15,14 @@ from fastapi.testclient import TestClient
 from safetensors.torch import save_file
 
 from strands_decider import kev, server
+from strands_decider.confidence import (
+    derive_confidence,
+)
 from strands_decider.schema import (
     ChoiceQuestion,
     NoulQuestion,
     ScoreQuestion,
     SystemOneRequest,
-)
-from strands_decider.confidence import (
-    derive_confidence,
 )
 
 
