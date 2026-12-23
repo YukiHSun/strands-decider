@@ -71,6 +71,8 @@ jobs:
     # tests/test_mlx_engine.py module (both are gated on `platform.system() == "Darwin"` and
     # the mlx extra, or `torch.backends.mps.is_available()`).
     name: mac (py3.12)
+    # Forks get no hosted macOS arm64 runner (the job waits 15 min and fails), so run it upstream only.
+    if: github.repository == 'strands-labs/strands-decider'
     runs-on: macos-15
     timeout-minutes: 45
     steps:
