@@ -400,7 +400,7 @@ class MapikaEngine:
                 items.append((ids, len(options), kind))
         return rendered, index, items
 
-    @torch.inference_mode()
+    @torch.inference_mode()  # type: ignore[untyped-decorator, unused-ignore]
     def probabilities(self, items: Sequence[tuple[list[int], int, str]]) -> list[list[float]]:
         """One forward over the right-padded rows; each row's label logits at its last token."""
         length = max(len(ids) for ids, _, _ in items)

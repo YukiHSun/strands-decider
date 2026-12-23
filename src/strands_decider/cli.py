@@ -485,7 +485,7 @@ def ask_cmd(
         if images and selected_device == "mlx" and engine == "local":
             # Before anything loads, so it is this error with or without the mlx extra.
             raise typer.BadParameter(MLX_IMAGES_UNSUPPORTED, param_hint="--image")
-        request = SystemOneRequest(state=state, questions=questions, images=images)
+        one_request = SystemOneRequest(state=state, questions=questions, images=images)
         loaded = load_engine(
             checkpoint,
             device=selected_device,
@@ -498,7 +498,7 @@ def ask_cmd(
             noul_floor=noul_floor,
         )
         try:
-            response = loaded.evaluate(request)
+            response = loaded.evaluate(one_request)
         except LlamaServerError as e:
             console.print(f"[red]error:[/] {e}")
             raise typer.Exit(1) from e

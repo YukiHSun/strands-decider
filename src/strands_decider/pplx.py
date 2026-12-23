@@ -136,7 +136,7 @@ def enable_noncausal_full_attention(text_model: torch.nn.Module) -> None:
             raise ValueError("noncausal classification does not support a KV cache")
         embeddings = kwargs.get("inputs_embeds")
         if embeddings is None:
-            embeddings = module.embed_tokens(kwargs["input_ids"])  # type: ignore[operator]
+            embeddings = module.embed_tokens(kwargs["input_ids"])  # type: ignore[operator, unused-ignore]
         padding = kwargs.get("attention_mask")
         if padding is None:
             padding = torch.ones(embeddings.shape[:2], device=embeddings.device, dtype=torch.bool)
@@ -145,7 +145,7 @@ def enable_noncausal_full_attention(text_model: torch.nn.Module) -> None:
         kwargs["attention_mask"] = {
             "full_attention": padding[:, None, None, :].bool(),
             "linear_attention": create_recurrent_attention_mask(
-                config=module.config,  # type: ignore[arg-type]
+                config=module.config,  # type: ignore[arg-type, unused-ignore]
                 inputs_embeds=embeddings,
                 attention_mask=padding,
             ),
@@ -443,7 +443,7 @@ class PplxEngine:
                 )
         return answers
 
-    @torch.inference_mode()
+    @torch.inference_mode()  # type: ignore[untyped-decorator, unused-ignore]
     def evaluate(self, request: SystemOneRequest) -> SystemOneResponse:
         if request.images:
             raise ValueError("images are not supported for a pplx-decider-flash checkpoint here")
@@ -469,7 +469,10 @@ class PplxEngine:
         )
 
     def ask(self, state: Content, questions: dict[str, Question]) -> SystemOneResponse:
-        return self.evaluate(SystemOneRequest(state=state, questions=questions))
+        response: SystemOneResponse = self.evaluate(
+            SystemOneRequest(state=state, questions=questions)
+        )
+        return response
 
 
 def load_pplx_engine(

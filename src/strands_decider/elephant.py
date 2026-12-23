@@ -469,7 +469,7 @@ class ElephantEngine:
             raise ValueError(f"request is {total} tokens, limit is {MAX_REQUEST_TOKENS}")
         return rendered, full, n
 
-    @torch.inference_mode()
+    @torch.inference_mode()  # type: ignore[untyped-decorator, unused-ignore]
     def slot_logits(self, rows: Sequence[list[int]], prefix: int) -> torch.Tensor:
         """One forward over the right-padded rows under the block mask; each row's float32 slot
         logits at its last token. [N, slots]"""

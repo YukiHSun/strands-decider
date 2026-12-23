@@ -269,7 +269,7 @@ class InternEngine:
             raise ValueError("decision marker count or position mismatch")
         return batch, positions, fields, symbols, length
 
-    @torch.inference_mode()
+    @torch.inference_mode()  # type: ignore[untyped-decorator, unused-ignore]
     def evaluate(self, request: SystemOneRequest) -> SystemOneResponse:
         if request.images:
             raise ValueError("images are not supported for an Intern-Decision checkpoint here")
@@ -324,7 +324,10 @@ class InternEngine:
         )
 
     def ask(self, state: Content, questions: dict[str, Question]) -> SystemOneResponse:
-        return self.evaluate(SystemOneRequest(state=state, questions=questions))
+        response: SystemOneResponse = self.evaluate(
+            SystemOneRequest(state=state, questions=questions)
+        )
+        return response
 
 
 def load_intern_engine(

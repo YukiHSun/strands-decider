@@ -268,7 +268,7 @@ class KevEngine:
             "temperature": self.temperature,
         }
 
-    @torch.inference_mode()
+    @torch.inference_mode()  # type: ignore[untyped-decorator, unused-ignore]
     def probabilities(self, rows: Sequence[Row]) -> list[list[float]]:
         length = max(len(r.ids) for r in rows)
         ids = torch.full((len(rows), length), self.pad_id, dtype=torch.long)

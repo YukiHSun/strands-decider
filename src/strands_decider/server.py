@@ -17,7 +17,7 @@ import threading
 import time
 import warnings
 from collections.abc import AsyncIterator, Callable
-from typing import Any
+from typing import Any, cast
 
 import anyio
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -630,14 +630,15 @@ def create_app(
                         | PplxEngine,
                     )
                     warm_up(loaded, 1 if one else max_batch, vision=vision)
+            # Only a v1 SystemOneEngine batches rows (`can_batch_rows`, checked above).
             if tune_enabled:
-                tuned = loaded.tune_batching()
+                tuned = cast(SystemOneEngine, loaded).tune_batching()
                 print(
                     f"[strands-decider] batching tuned: rows per forward by width {tuned}",
                     flush=True,
                 )
             if batching_enabled:
-                batcher = MicroBatcher(loaded, batch_wait_ms)
+                batcher = MicroBatcher(cast(SystemOneEngine, loaded), batch_wait_ms)
                 app.state.batcher = batcher
             yield
         finally:

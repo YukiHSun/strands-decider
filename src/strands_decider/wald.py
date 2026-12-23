@@ -256,7 +256,8 @@ def letter_probs(logprobs: torch.Tensor, letter_ids: list[list[int]], n: int) ->
         values = torch.stack([logprobs[token] for token in ids])
         scores.append(torch.logsumexp(values, dim=0))
     stacked = torch.stack(scores)
-    return torch.softmax(stacked, dim=0).tolist()
+    probs: list[float] = torch.softmax(stacked, dim=0).tolist()
+    return probs
 
 
 def _local_is_wald(path: str) -> bool:
@@ -364,7 +365,7 @@ class WaldEngine:
         )
         return list(self.tok.encode(text, add_special_tokens=False))
 
-    @torch.inference_mode()
+    @torch.inference_mode()  # type: ignore[untyped-decorator, unused-ignore]
     def _read(self, ids: list[int], n: int) -> list[float]:
         if len(ids) + 1 > self.cfg.max_length:
             raise ValueError(
@@ -395,7 +396,8 @@ class WaldEngine:
             shown = [options[i] for i in indexes]
             ids = self._prompt_ids(state, instructions, shown)
             tokens += len(ids)
-            return self._read(ids, len(shown))
+            probs: list[float] = self._read(ids, len(shown))
+            return probs
 
         return wide_read(len(options), read), keys, kind, tokens
 

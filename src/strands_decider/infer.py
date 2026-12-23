@@ -25,7 +25,7 @@ import os
 import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 import torch
 
@@ -795,7 +795,7 @@ class SystemOneEngine:
 
 
 if TYPE_CHECKING:
-    ServedEngine = (
+    ServedEngine: TypeAlias = (
         SystemOneEngine
         | H2OEngine
         | ClefEngine
@@ -829,7 +829,7 @@ def load_engine(
     from .wald import WaldEngine
 
     floor = check_noul_floor(noul_floor)
-    loaded = _load_engine(
+    loaded: ServedEngine = _load_engine(
         checkpoint,
         device=device,
         use_prefix_cache=use_prefix_cache,

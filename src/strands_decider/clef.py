@@ -610,7 +610,7 @@ class ClefEngine:
                 max_length=self.cfg.max_length,
             )
 
-    @torch.inference_mode()
+    @torch.inference_mode()  # type: ignore[untyped-decorator, unused-ignore]
     def evaluate(self, request: SystemOneRequest) -> SystemOneResponse:
         record = self.encode(request)
         logits = self.model(collate(record, self.device))[0]
@@ -627,14 +627,18 @@ class ClefEngine:
         )
 
     def ask(self, state: Content, questions: dict[str, Question]) -> SystemOneResponse:
-        return self.evaluate(SystemOneRequest(state=state, questions=questions))
+        response: SystemOneResponse = self.evaluate(
+            SystemOneRequest(state=state, questions=questions)
+        )
+        return response
 
     def ask_images(
         self, state: Content, questions: dict[str, Question], images: Sequence[str]
     ) -> SystemOneResponse:
-        return self.evaluate(
+        response: SystemOneResponse = self.evaluate(
             SystemOneRequest(state=state, questions=questions, images=list(images))
         )
+        return response
 
 
 def _dtype(device: str) -> torch.dtype:
